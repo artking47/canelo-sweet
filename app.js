@@ -1082,16 +1082,19 @@ function showToast(message, type = 'success') {
     toast.textContent = message;
     toast.className = 'toast hidden';
     if (type === 'success') toast.classList.add('toast-success');
-    else if (type === 'warning' || type === 'error') toast.classList.add('toast-warning');
+    else if (type === 'warning') toast.classList.add('toast-warning');
+    else if (type === 'error') toast.classList.add('toast-error');
     toast.classList.remove('hidden');
     void toast.offsetWidth;
     toast.classList.add('show');
     if (window.toastTimer) clearTimeout(window.toastTimer);
     if (window.toastHideTimer) clearTimeout(window.toastHideTimer);
+    // Error toasts stay longer so the user can read the diagnostic info
+    const duration = type === 'error' ? 6000 : 3000;
     window.toastTimer = setTimeout(() => {
         toast.classList.remove('show');
         window.toastHideTimer = setTimeout(() => toast.classList.add('hidden'), 400);
-    }, 3000);
+    }, duration);
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -1115,6 +1118,52 @@ function saveDraftDebounced() {
 
 function generateId() {
     return Date.now().toString(36) + Math.random().toString(36).substr(2, 5);
+}
+
+// Helper: extract readable Firebase error message
+function getFirebaseErrorMsg(err) {
+    if (!err) return 'Error desconocido';
+    if (err.code === 'permission-denied' || (err.message && err.message.includes('permission'))) {
+        return 'Permisos insuficientes en Firebase. Revisa las reglas de seguridad de Firestore.';
+    }
+    if (err.code === 'unavailable' || err.code === 'failed-precondition') {
+        return 'Firebase no disponible. Verifica tu conexión a internet.';
+    }
+    if (err.code === 'unauthenticated' || err.code === 'auth/network-request-failed') {
+        return 'Sesión expirada o sin autenticación. Inicia sesión nuevamente.';
+    }
+    return err.message || err.code || 'Error desconocido en Firebase';
+}
+
+// Helper: check if user has active Firebase session
+function ensureFirebaseAuth() {
+    if (!useFirebase) return true;
+    if (!firebase.auth().currentUser) {
+        showToast('⚠️ Debes iniciar sesión para guardar en la nube', 'warning');
+        document.getElementById('login-overlay').classList.remove('hidden');
+        return false;
+    }
+    return true;
+}
+
+// Helper: fallback save to localStorage when cloud fails
+function fallbackLocalSave(storageKey, localArray, item, itemLabel) {
+    const localList = JSON.parse(localStorage.getItem(storageKey) || '[]');
+    const idx = localList.findIndex(i => i.id === item.id);
+    if (idx >= 0) {
+        localList[idx] = item;
+    } else {
+        localList.push(item);
+    }
+    localStorage.setItem(storageKey, JSON.stringify(localList));
+    // Also update the in-memory array
+    const memIdx = localArray.findIndex(i => i.id === item.id);
+    if (memIdx >= 0) {
+        localArray[memIdx] = item;
+    } else {
+        localArray.push(item);
+    }
+    showToast(`⚠️ ${itemLabel} guardado localmente como respaldo`, 'warning');
 }
 
 function formatCurrency(amount) {
@@ -1603,13 +1652,23 @@ function saveRecipe() {
     });
 
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("recipes").doc(recipeId).set(data)
             .then(() => {
                 showToast('✅ Receta guardada exitosamente en la nube', 'success');
+                renderSavedRecipes();
+                refreshRecipesCatalog();
+                refreshDashboard();
             })
             .catch(err => {
                 console.error("Error al guardar receta en Firestore:", err);
-                showToast('❌ Error al guardar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error en nube: ${reason}`, 'error');
+                // Fallback: save locally so no data is lost
+                fallbackLocalSave(STORAGE_KEY, localRecipes, data, 'Receta');
+                renderSavedRecipes();
+                refreshRecipesCatalog();
+                refreshDashboard();
             });
     } else {
         const localRecipesList = getLocalRecipes();
@@ -1663,13 +1722,15 @@ function loadRecipe(recipe) {
 function deleteRecipe(id) {
     if (!confirm('¿Eliminar esta receta?')) return;
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("recipes").doc(id).delete()
             .then(() => {
                 showToast('🗑️ Receta eliminada de la nube', 'success');
             })
             .catch(err => {
                 console.error("Error al eliminar receta en Firestore:", err);
-                showToast('❌ Error al eliminar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error al eliminar: ${reason}`, 'error');
             });
     } else {
         const localRecipesList = getLocalRecipes().filter(r => r.id !== id);
@@ -1959,6 +2020,7 @@ function saveInventoryItem(editId = null) {
     };
     
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("inventory").doc(itemId).set(newItem)
             .then(() => {
                 closeFormModal();
@@ -1966,7 +2028,13 @@ function saveInventoryItem(editId = null) {
             })
             .catch(err => {
                 console.error("Error al guardar ingrediente en Firestore:", err);
-                showToast('❌ Error al guardar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error en nube: ${reason}`, 'error');
+                // Fallback: save locally
+                fallbackLocalSave(INVENTORY_KEY, localInventory, newItem, 'Ingrediente');
+                closeFormModal();
+                refreshInventory();
+                refreshDashboard();
             });
     } else {
         const inventory = getLocalInventory();
@@ -1993,13 +2061,15 @@ function editInventoryItem(id) {
 function deleteInventoryItem(id) {
     if (!confirm('¿Eliminar este ingrediente?')) return;
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("inventory").doc(id).delete()
             .then(() => {
                 showToast('🗑️ Ingrediente eliminado de la nube', 'success');
             })
             .catch(err => {
                 console.error("Error al eliminar ingrediente en Firestore:", err);
-                showToast('❌ Error al eliminar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error al eliminar: ${reason}`, 'error');
             });
     } else {
         const inventory = getLocalInventory().filter(i => i.id !== id);
@@ -2154,6 +2224,7 @@ function saveClient(editId = null) {
     };
     
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("clients").doc(clientId).set(newClient)
             .then(() => {
                 closeFormModal();
@@ -2161,7 +2232,13 @@ function saveClient(editId = null) {
             })
             .catch(err => {
                 console.error("Error al guardar cliente en Firestore:", err);
-                showToast('❌ Error al guardar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error en nube: ${reason}`, 'error');
+                // Fallback: save locally
+                fallbackLocalSave(CLIENTS_KEY, localClients, newClient, 'Cliente');
+                closeFormModal();
+                refreshClients();
+                refreshDashboard();
             });
     } else {
         const localClientsList = getLocalClients();
@@ -2188,13 +2265,15 @@ function editClient(id) {
 function deleteClient(id) {
     if (!confirm('¿Eliminar este cliente?')) return;
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("clients").doc(id).delete()
             .then(() => {
                 showToast('🗑️ Cliente eliminado de la nube', 'success');
             })
             .catch(err => {
                 console.error("Error al eliminar cliente en Firestore:", err);
-                showToast('❌ Error al eliminar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error al eliminar: ${reason}`, 'error');
             });
     } else {
         const localClientsList = getLocalClients().filter(c => c.id !== id);
@@ -2462,6 +2541,7 @@ function saveOrder(editId = null) {
     };
 
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("orders").doc(orderId).set(newOrder)
             .then(() => {
                 closeFormModal();
@@ -2474,7 +2554,13 @@ function saveOrder(editId = null) {
             })
             .catch(err => {
                 console.error("Error al guardar pedido en Firestore:", err);
-                showToast('❌ Error al guardar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error en nube: ${reason}`, 'error');
+                // Fallback: save locally
+                fallbackLocalSave(ORDERS_KEY, localOrders, newOrder, 'Pedido');
+                closeFormModal();
+                refreshOrders();
+                refreshDashboard();
             });
     } else {
         const localOrdersList = getLocalOrders();
@@ -2525,13 +2611,15 @@ function advanceOrderStatus(id) {
         }
 
         if (useFirebase) {
+            if (!ensureFirebaseAuth()) return;
             db.collection("orders").doc(order.id).set(order)
                 .then(() => {
                     showToast(`✅ Pedido marcado como: ${getStatusLabel(next)}`, 'success');
                 })
                 .catch(err => {
                     console.error("Error al avanzar estado de pedido en Firebase:", err);
-                    showToast('❌ Error al actualizar en la nube', 'error');
+                    const reason = getFirebaseErrorMsg(err);
+                    showToast(`❌ Error al actualizar: ${reason}`, 'error');
                 });
         } else {
             const localOrdersList = getLocalOrders();
@@ -2610,7 +2698,8 @@ function deductOrderIngredients(orderId, quiet = false) {
             })
             .catch(err => {
                 console.error("Error al descontar ingredientes en Firebase:", err);
-                showToast("❌ Error al descontar ingredientes en la nube", "error");
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error al descontar: ${reason}`, "error");
             });
     } else {
         saveInventory(inventory);
@@ -2800,13 +2889,15 @@ function editOrder(id) {
 function deleteOrder(id) {
     if (!confirm('¿Eliminar este pedido?')) return;
     if (useFirebase) {
+        if (!ensureFirebaseAuth()) return;
         db.collection("orders").doc(id).delete()
             .then(() => {
                 showToast('🗑️ Pedido eliminado de la nube', 'success');
             })
             .catch(err => {
                 console.error("Error al eliminar pedido en Firestore:", err);
-                showToast('❌ Error al eliminar en la nube', 'error');
+                const reason = getFirebaseErrorMsg(err);
+                showToast(`❌ Error al eliminar: ${reason}`, 'error');
             });
     } else {
         const localOrdersList = getLocalOrders().filter(o => o.id !== id);
