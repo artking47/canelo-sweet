@@ -2989,6 +2989,12 @@ function initFormModal() {
    INITIALIZATION
    ═══════════════════════════════════════════════════════════ */
 document.addEventListener('DOMContentLoaded', () => {
+    // Hide splash screen after 1.5 seconds
+    setTimeout(() => {
+        const splash = document.getElementById('splash-screen');
+        if (splash) splash.classList.add('hidden');
+    }, 1500);
+
     initFirebase();
     initAuth();
     initSettings();
