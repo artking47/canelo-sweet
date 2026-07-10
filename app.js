@@ -24,17 +24,17 @@ const ORDERS_KEY = 'sweetcalc_orders';
 const WHITELIST_KEY = 'sweetcalc_whitelist';
 
 // Local storage whitelist fallback cache
-let authorizedUsers = ["luisaraidonquis2002@gmail.com"];
+let authorizedUsers = ["luisanadonquis2002@gmail.com"];
 try {
     const cachedWhitelist = localStorage.getItem(WHITELIST_KEY);
     if (cachedWhitelist) {
         authorizedUsers = JSON.parse(cachedWhitelist);
         if (!Array.isArray(authorizedUsers) || authorizedUsers.length === 0) {
-            authorizedUsers = ["luisaraidonquis2002@gmail.com"];
+            authorizedUsers = ["luisanadonquis2002@gmail.com"];
         }
     }
 } catch (e) {
-    authorizedUsers = ["luisaraidonquis2002@gmail.com"];
+    authorizedUsers = ["luisanadonquis2002@gmail.com"];
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -220,9 +220,9 @@ function setupWhitelistSync() {
         } else {
             // Seed document if it doesn't exist
             db.collection("config").doc("whitelist").set({
-                emails: ["luisaraidonquis2002@gmail.com"]
+                emails: ["luisanadonquis2002@gmail.com"]
             }).then(() => {
-                authorizedUsers = ["luisaraidonquis2002@gmail.com"];
+                authorizedUsers = ["luisanadonquis2002@gmail.com"];
                 localStorage.setItem(WHITELIST_KEY, JSON.stringify(authorizedUsers));
                 checkCurrentUserAuth();
             }).catch(err => {
@@ -262,7 +262,7 @@ function renderWhitelistUsersList() {
         const li = document.createElement('li');
         li.className = 'whitelist-item';
         
-        const isDefaultOwner = email.toLowerCase() === 'luisaraidonquis2002@gmail.com';
+        const isDefaultOwner = email.toLowerCase() === 'luisanadonquis2002@gmail.com';
         
         li.innerHTML = `
             <span class="whitelist-email">${email}</span>
@@ -317,7 +317,7 @@ function addEmailToWhitelist() {
 
 function removeEmailFromWhitelist(email) {
     email = email.toLowerCase();
-    if (email === 'luisaraidonquis2002@gmail.com') {
+    if (email === 'luisanadonquis2002@gmail.com') {
         showToast('⚠️ No se puede eliminar al propietario por defecto', 'warning');
         return;
     }
