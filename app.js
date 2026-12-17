@@ -13,6 +13,27 @@
    ╚══════════════════════════════════════════════════════════╝ */
 
 /* ═══════════════════════════════════════════════════════════
+   SECURITY & PERFORMANCE UTILITIES
+   ═══════════════════════════════════════════════════════════ */
+function escapeHtml(value) {
+    if (value === null || value === undefined) return '';
+    return String(value)
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&#39;');
+}
+
+function debounce(fn, delay = 200) {
+    let timer = null;
+    return function (...args) {
+        clearTimeout(timer);
+        timer = setTimeout(() => fn.apply(this, args), delay);
+    };
+}
+
+/* ═══════════════════════════════════════════════════════════
    STORAGE KEYS
    ═══════════════════════════════════════════════════════════ */
 const STORAGE_KEY = 'sweetcalc_recipes_v2';
@@ -50,8 +71,13 @@ const firebaseConfig = {
   measurementId: "G-61R3LHW8G3"
 };
 
+// Modo de pruebas: mantener en false en producción para exigir autenticación
+const DISABLE_LOGIN_FOR_TESTING = false;
+
 let useFirebase = false;
 let db = null;
+let firestoreUnsubscribes = [];
+let whitelistUnsubscribe = null;
 
 let localRecipes = [];
 let localInventory = [];
@@ -69,7 +95,12 @@ let appLocked = false;
 function updateConnectionBadge() {
     const badge = document.getElementById('connection-status');
     if (!badge) return;
-    if (useFirebase) {
+    if (DISABLE_LOGIN_FOR_TESTING) {
+        badge.className = 'connection-status-badge status-local';
+        badge.innerHTML = '<i class="ri-flask-line"></i> Modo Pruebas (Sin Login)';
+        return;
+    }
+    if (useFirebase && currentUser) {
         badge.className = 'connection-status-badge status-cloud';
         badge.innerHTML = '<i class="ri-cloud-line"></i> Nube Sincronizada';
     } else {
@@ -110,6 +141,17 @@ function loadLocalData() {
     localOrders = getLocalOrders();
 }
 
+function stopFirestoreSync() {
+    firestoreUnsubscribes.forEach(unsub => {
+        try { if (typeof unsub === 'function') unsub(); } catch (_) {}
+    });
+    firestoreUnsubscribes = [];
+    if (whitelistUnsubscribe) {
+        try { whitelistUnsubscribe(); } catch (_) {}
+        whitelistUnsubscribe = null;
+    }
+}
+
 function initFirebase() {
     // Check if configuration has been completed by the user
     const isConfigValid = firebaseConfig && 
@@ -123,8 +165,8 @@ function initFirebase() {
     if (!isConfigValid) {
         console.log("Firebase no configurado. Iniciando en Modo Local.");
         useFirebase = false;
-        setTimeout(updateConnectionBadge, 100); // Wait for DOM load
-        setupWhitelistSync();
+        setTimeout(updateConnectionBadge, 100);
+        renderWhitelistUsersList();
         return;
     }
 
@@ -133,7 +175,7 @@ function initFirebase() {
             console.warn("Librería de Firebase no cargada. Iniciando en Modo Local.");
             useFirebase = false;
             setTimeout(updateConnectionBadge, 100);
-            setupWhitelistSync();
+            renderWhitelistUsersList();
             return;
         }
         
@@ -141,102 +183,126 @@ function initFirebase() {
         db = firebase.firestore();
         useFirebase = true;
         
-        // Start real-time sync listeners
-        setupFirestoreSync();
-        setupWhitelistSync();
-        
+        // Notice: do NOT attach Firestore sync until user is authenticated
+        // to avoid permission denied errors
+        setTimeout(updateConnectionBadge, 100);
+        renderWhitelistUsersList();
         console.log("Firebase inicializado correctamente.");
     } catch (error) {
         console.error("Error al inicializar Firebase. Volviendo a Modo Local:", error);
         useFirebase = false;
         setTimeout(updateConnectionBadge, 100);
-        setupWhitelistSync();
+        renderWhitelistUsersList();
     }
 }
 
 function setupFirestoreSync() {
-    // Sync connection status badge
+    stopFirestoreSync();
+    if (!useFirebase || !db || !currentUser) {
+        updateConnectionBadge();
+        return;
+    }
     updateConnectionBadge();
 
-    // 1. Recipes sync
-    db.collection("recipes").onSnapshot(snapshot => {
-        localRecipes = [];
-        snapshot.forEach(doc => {
-            localRecipes.push(doc.data());
+    try {
+        // 1. Recipes sync
+        const unsubRecipes = db.collection("recipes").onSnapshot(snapshot => {
+            localRecipes = [];
+            snapshot.forEach(doc => {
+                localRecipes.push(doc.data());
+            });
+            refreshCurrentView();
+        }, error => {
+            console.warn("Sincronización de recetas en espera de permisos:", error.message);
+            loadLocalData();
+            refreshCurrentView();
         });
-        refreshCurrentView();
-    }, error => {
-        console.error("Error en sincronización de recetas:", error);
-    });
+        firestoreUnsubscribes.push(unsubRecipes);
 
-    // 2. Inventory sync
-    db.collection("inventory").onSnapshot(snapshot => {
-        localInventory = [];
-        snapshot.forEach(doc => {
-            localInventory.push(doc.data());
+        // 2. Inventory sync
+        const unsubInv = db.collection("inventory").onSnapshot(snapshot => {
+            localInventory = [];
+            snapshot.forEach(doc => {
+                localInventory.push(doc.data());
+            });
+            refreshCurrentView();
+        }, error => {
+            console.warn("Sincronización de inventario en espera de permisos:", error.message);
+            loadLocalData();
+            refreshCurrentView();
         });
-        refreshCurrentView();
-    }, error => {
-        console.error("Error en sincronización de inventario:", error);
-    });
+        firestoreUnsubscribes.push(unsubInv);
 
-    // 3. Clients sync
-    db.collection("clients").onSnapshot(snapshot => {
-        localClients = [];
-        snapshot.forEach(doc => {
-            localClients.push(doc.data());
+        // 3. Clients sync
+        const unsubClients = db.collection("clients").onSnapshot(snapshot => {
+            localClients = [];
+            snapshot.forEach(doc => {
+                localClients.push(doc.data());
+            });
+            refreshCurrentView();
+        }, error => {
+            console.warn("Sincronización de clientes en espera de permisos:", error.message);
+            loadLocalData();
+            refreshCurrentView();
         });
-        refreshCurrentView();
-    }, error => {
-        console.error("Error en sincronización de clientes:", error);
-    });
+        firestoreUnsubscribes.push(unsubClients);
 
-    // 4. Orders sync
-    db.collection("orders").onSnapshot(snapshot => {
-        localOrders = [];
-        snapshot.forEach(doc => {
-            localOrders.push(doc.data());
+        // 4. Orders sync
+        const unsubOrders = db.collection("orders").onSnapshot(snapshot => {
+            localOrders = [];
+            snapshot.forEach(doc => {
+                localOrders.push(doc.data());
+            });
+            refreshCurrentView();
+        }, error => {
+            console.warn("Sincronización de pedidos en espera de permisos:", error.message);
+            loadLocalData();
+            refreshCurrentView();
         });
-        refreshCurrentView();
-    }, error => {
-        console.error("Error en sincronización de pedidos:", error);
-    });
+        firestoreUnsubscribes.push(unsubOrders);
+    } catch (err) {
+        console.warn("Error configurando escuchas Firestore:", err);
+    }
 }
 
 function setupWhitelistSync() {
-    if (!useFirebase) {
+    if (!useFirebase || !db || !currentUser) {
         renderWhitelistUsersList();
         return;
     }
 
-    db.collection("config").doc("whitelist").onSnapshot(doc => {
-        if (doc.exists) {
-            const data = doc.data();
-            if (data && Array.isArray(data.emails)) {
-                authorizedUsers = data.emails.map(e => e.toLowerCase());
-                localStorage.setItem(WHITELIST_KEY, JSON.stringify(authorizedUsers));
-                checkCurrentUserAuth();
+    try {
+        whitelistUnsubscribe = db.collection("config").doc("whitelist").onSnapshot(doc => {
+            if (doc.exists) {
+                const data = doc.data();
+                if (data && Array.isArray(data.emails)) {
+                    authorizedUsers = data.emails.map(e => e.toLowerCase());
+                    localStorage.setItem(WHITELIST_KEY, JSON.stringify(authorizedUsers));
+                    checkCurrentUserAuth();
+                }
+            } else {
+                db.collection("config").doc("whitelist").set({
+                    emails: ["luisanadonquis2002@gmail.com"]
+                }).then(() => {
+                    authorizedUsers = ["luisanadonquis2002@gmail.com"];
+                    localStorage.setItem(WHITELIST_KEY, JSON.stringify(authorizedUsers));
+                    checkCurrentUserAuth();
+                }).catch(err => {
+                    console.warn("Error creando documento whitelist:", err);
+                });
             }
-        } else {
-            // Seed document if it doesn't exist
-            db.collection("config").doc("whitelist").set({
-                emails: ["luisanadonquis2002@gmail.com"]
-            }).then(() => {
-                authorizedUsers = ["luisanadonquis2002@gmail.com"];
-                localStorage.setItem(WHITELIST_KEY, JSON.stringify(authorizedUsers));
-                checkCurrentUserAuth();
-            }).catch(err => {
-                console.error("Error creating whitelist document:", err);
-            });
-        }
+            renderWhitelistUsersList();
+        }, error => {
+            console.warn("Sincronización de whitelist en espera:", error.message);
+            renderWhitelistUsersList();
+        });
+    } catch (e) {
         renderWhitelistUsersList();
-    }, error => {
-        console.error("Error syncing whitelist:", error);
-        renderWhitelistUsersList();
-    });
+    }
 }
 
 function checkCurrentUserAuth() {
+    if (DISABLE_LOGIN_FOR_TESTING) return;
     if (useFirebase && firebase.auth().currentUser) {
         const user = firebase.auth().currentUser;
         const userEmail = (user.email || '').toLowerCase();
@@ -247,6 +313,7 @@ function checkCurrentUserAuth() {
             
             currentUser = null;
             document.getElementById('sidebar-user-info').style.display = 'none';
+            stopFirestoreSync();
             
             firebase.auth().signOut().catch(err => console.error("Error signing out unauthorized user:", err));
         }
@@ -348,6 +415,33 @@ window.removeEmailFromWhitelist = removeEmailFromWhitelist;
    FIREBASE AUTHENTICATION
    ═══════════════════════════════════════════════════════════ */
 function initAuth() {
+    if (DISABLE_LOGIN_FOR_TESTING) {
+        document.getElementById('login-overlay')?.classList.add('hidden');
+        document.getElementById('unauthorized-overlay')?.classList.add('hidden');
+        
+        currentUser = {
+            uid: 'test_chef_sweet',
+            displayName: 'Chef Pastelero',
+            email: 'chef@canelosweet.com',
+            photoURL: 'icon-192.png'
+        };
+
+        const sidebarPhoto = document.getElementById('sidebar-user-photo');
+        const sidebarName = document.getElementById('sidebar-user-name');
+        const sidebarEmail = document.getElementById('sidebar-user-email');
+        const sidebarWidget = document.getElementById('sidebar-user-info');
+        
+        if (sidebarPhoto) sidebarPhoto.src = 'icon-192.png';
+        if (sidebarName) sidebarName.textContent = 'Chef Canelo 🧁';
+        if (sidebarEmail) sidebarEmail.textContent = 'Modo Test Activo';
+        if (sidebarWidget) sidebarWidget.style.display = 'flex';
+        
+        updateConnectionBadge();
+        updateSettingsUI();
+        loadLocalData();
+        return;
+    }
+
     if (!useFirebase) {
         // Local mode doesn't require firebase auth, hide login
         document.getElementById('login-overlay').classList.add('hidden');
@@ -372,6 +466,8 @@ function initAuth() {
             }
 
             currentUser = user;
+            setupFirestoreSync();
+            setupWhitelistSync();
             document.getElementById('login-overlay').classList.add('hidden');
             
             // Show sidebar profile info
@@ -397,6 +493,8 @@ function initAuth() {
             checkUpcomingDeliveriesForNotification();
         } else {
             currentUser = null;
+            stopFirestoreSync();
+            updateConnectionBadge();
             // Only show login-overlay if unauthorized-overlay is hidden
             if (document.getElementById('unauthorized-overlay').classList.contains('hidden')) {
                 document.getElementById('login-overlay').classList.remove('hidden');
@@ -405,11 +503,23 @@ function initAuth() {
         }
     });
 
+    // Local mode button
+    document.getElementById('btn-login-local')?.addEventListener('click', () => {
+        useFirebase = false;
+        currentUser = null;
+        stopFirestoreSync();
+        document.getElementById('login-overlay').classList.add('hidden');
+        updateConnectionBadge();
+        loadLocalData();
+        refreshCurrentView();
+        showToast('✨ Modo local activado. Tus datos se guardan en este dispositivo.', 'info');
+    });
+
     // Sign in button
-    document.getElementById('btn-login-google').addEventListener('click', loginWithGoogle);
+    document.getElementById('btn-login-google')?.addEventListener('click', loginWithGoogle);
     
     // Sign out button
-    document.getElementById('btn-logout').addEventListener('click', logout);
+    document.getElementById('btn-logout')?.addEventListener('click', logout);
 
     // Tab buttons
     const tabSignin = document.getElementById('tab-login-signin');
@@ -887,10 +997,16 @@ function checkUpcomingDeliveriesForNotification() {
    ACTIVITY INACTIVITY LOCKER
    ═══════════════════════════════════════════════════════════ */
 function initActivityTracker() {
-    const events = ['mousedown', 'mousemove', 'keypress', 'scroll', 'touchstart'];
+    const events = ['mousedown', 'keydown', 'touchstart'];
+    let lastThrottledTime = Date.now();
+
     events.forEach(name => {
         document.addEventListener(name, () => {
-            lastActivityTime = Date.now();
+            const now = Date.now();
+            if (now - lastThrottledTime > 3000) {
+                lastActivityTime = now;
+                lastThrottledTime = now;
+            }
         }, { passive: true });
     });
 
@@ -1137,6 +1253,7 @@ function getFirebaseErrorMsg(err) {
 
 // Helper: check if user has active Firebase session
 function ensureFirebaseAuth() {
+    if (DISABLE_LOGIN_FOR_TESTING) return true;
     if (!useFirebase) return true;
     if (!firebase.auth().currentUser) {
         showToast('⚠️ Debes iniciar sesión para guardar en la nube', 'warning');
@@ -1330,8 +1447,8 @@ function renderRecentOrders(orders) {
     container.innerHTML = recent.map(o => `
         <div class="recent-order-item">
             <div class="recent-order-info">
-                <strong>${o.clientName || 'Sin cliente'}</strong>
-                <span>${o.description || 'Sin descripción'} · <span class="status-badge status-${o.status}">${getStatusLabel(o.status)}</span></span>
+                <strong>${escapeHtml(o.clientName || 'Sin cliente')}</strong>
+                <span>${escapeHtml(o.description || 'Sin descripción')} · <span class="status-badge status-${escapeHtml(o.status)}">${escapeHtml(getStatusLabel(o.status))}</span></span>
             </div>
             <span class="recent-order-price">${formatCurrency(o.price)}</span>
         </div>
@@ -1348,8 +1465,8 @@ function renderLowStock() {
     }
     container.innerHTML = low.slice(0, 5).map(i => `
         <div class="low-stock-item">
-            <span>${i.name}</span>
-            <span class="status-badge status-low"><i class="ri-alert-line"></i> ${i.stock} / ${i.minStock}</span>
+            <span>${escapeHtml(i.name)}</span>
+            <span class="status-badge status-low"><i class="ri-alert-line"></i> ${escapeHtml(i.stock)} / ${escapeHtml(i.minStock)}</span>
         </div>
     `).join('');
 }
@@ -1367,7 +1484,7 @@ function renderPopularRecipes(recipes) {
     });
     container.innerHTML = sorted.slice(0, 5).map(r => `
         <div class="popular-recipe-item">
-            <span>${r.name}</span>
+            <span>${escapeHtml(r.name)}</span>
             <span>${formatCurrency(calculateRecipeCost(r))}</span>
         </div>
     `).join('');
@@ -1460,7 +1577,56 @@ function initCalculator() {
         if (e.target === e.currentTarget) closeInvoice();
     });
 
+    // Quick pastry chips
+    document.querySelectorAll('.quick-chip').forEach(chip => {
+        chip.addEventListener('click', () => {
+            const name = chip.dataset.name;
+            const pres = chip.dataset.pres;
+            const cost = chip.dataset.cost;
+            const qty = chip.dataset.qty;
+            addQuickIngredient(name, pres, cost, qty, 'ponque');
+        });
+    });
+
+    // Quick round buttons
+    document.getElementById('btn-round-exact')?.addEventListener('click', () => {
+        const grandTotalText = document.getElementById('grand-total').textContent.replace('$', '').trim();
+        const val = parseFloat(grandTotalText) || 0;
+        document.getElementById('rounded-cost').value = val.toFixed(2);
+        recalcFinal();
+        showToast('🎯 Costo restaurado al valor exacto de materiales', 'info');
+    });
+    document.getElementById('btn-round-ceil')?.addEventListener('click', () => {
+        const grandTotalText = document.getElementById('grand-total').textContent.replace('$', '').trim();
+        const val = Math.ceil(parseFloat(grandTotalText) || 0);
+        document.getElementById('rounded-cost').value = val.toFixed(2);
+        recalcFinal();
+        showToast(`⚡ Redondeado al siguiente entero: $${val.toFixed(2)}`, 'info');
+    });
+
+    // Companion tips rotation
+    document.getElementById('chef-companion-pill')?.addEventListener('click', rotatePastryTip);
+
     renderSavedRecipes();
+}
+
+const PASTRY_TIPS = [
+    "Tip: Mantén tus márgenes sobre el 30% para cubrir mermas e imprevistos de horneado.",
+    "Tip: Recuerda agregar empaques, blondas y lazos en 'Decoración' para no absorber el costo.",
+    "Tip: Genera presupuestos con el botón de abajo para enviar directo a tu cliente.",
+    "Tip: Revisa periódicamente tu Inventario para comprar antes de que se agote la mantequilla.",
+    "Tip: En días calurosos, calcula un 5% extra en cobertura para compensar el templado."
+];
+let currentTipIndex = 0;
+function rotatePastryTip() {
+    const tipEl = document.getElementById('chef-tip-text');
+    if (!tipEl) return;
+    currentTipIndex = (currentTipIndex + 1) % PASTRY_TIPS.length;
+    tipEl.style.opacity = '0';
+    setTimeout(() => {
+        tipEl.textContent = PASTRY_TIPS[currentTipIndex];
+        tipEl.style.opacity = '1';
+    }, 150);
 }
 
 function addRow(section) {
@@ -1482,6 +1648,44 @@ function addRow(section) {
     tbody.appendChild(tr);
 }
 
+function addQuickIngredient(name, pres, cost, qty, section = 'ponque') {
+    const tbody = document.getElementById(`tbody-${section}`);
+    if (!tbody) return;
+    const tpl = document.getElementById('row-template');
+    const clone = tpl.content.cloneNode(true);
+    const tr = clone.querySelector('.ingredient-card');
+    
+    const nameInp = tr.querySelector('.inp-name');
+    const presInp = tr.querySelector('.inp-pres');
+    const costInp = tr.querySelector('.inp-cost');
+    const qtyInp  = tr.querySelector('.inp-qty');
+    
+    if (nameInp) nameInp.value = name;
+    if (presInp) presInp.value = pres;
+    if (costInp) costInp.value = cost;
+    if (qtyInp)  qtyInp.value  = qty;
+    
+    const allInputs = tr.querySelectorAll('.inp');
+    allInputs.forEach(inp => {
+        inp.addEventListener('input', () => { handleRowChange(tr); recalcAll(); });
+        if (inp.tagName === 'SELECT') {
+            inp.addEventListener('change', () => { handleRowChange(tr); recalcAll(); });
+        }
+    });
+    tr.querySelector('.btn-del').addEventListener('click', () => {
+        tr.classList.add('removing');
+        setTimeout(() => { tr.remove(); recalcAll(); }, 200);
+    });
+    tbody.appendChild(tr);
+    handleRowChange(tr);
+    recalcAll();
+    
+    tr.classList.add('card-highlight-add');
+    setTimeout(() => tr.classList.remove('card-highlight-add'), 1200);
+    tr.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    showToast(`✨ Añadido: ${name}`, 'success');
+}
+
 function handleRowChange(tr) {
     const type = tr.querySelector('.inp-type').value;
     const costInput = tr.querySelector('.inp-cost');
@@ -1489,41 +1693,50 @@ function handleRowChange(tr) {
     const qtyInput  = tr.querySelector('.inp-qty');
     const costgrEl  = tr.querySelector('[data-field="costgr"]');
     const resultEl  = tr.querySelector('[data-field="result"]');
-    const presTd  = presInput.closest('.ing-cell');
-    const costgrTd = costgrEl.closest('.ing-cell');
-    const qtyTd   = qtyInput.closest('.ing-cell');
+
+    const presSub = presInput ? (presInput.closest('.unit-input-group') || presInput.closest('.ing-input-sub') || presInput.closest('.ing-cell')) : null;
+    const costgrSub = costgrEl ? (costgrEl.closest('.unit-cost-caption') || costgrEl.closest('.unit-cost-container') || costgrEl.closest('.ing-cell')) : null;
+    const qtySub   = qtyInput ? (qtyInput.closest('.unit-input-group') || qtyInput.closest('.ing-input-sub') || qtyInput.closest('.ing-cell')) : null;
 
     if (type === 'fixed') {
-        presTd.classList.add('cell-disabled');
-        costgrTd.classList.add('cell-disabled');
-        qtyTd.classList.add('cell-disabled');
-        presInput.value = ''; qtyInput.value = '';
-        costgrEl.textContent = '—';
-        if (parseFloat(costInput.value) < 0) costInput.value = 0;
-        const cost = Math.max(0, parseFloat(costInput.value) || 0);
+        if (presSub) presSub.classList.add('cell-disabled');
+        if (costgrSub) costgrSub.classList.add('cell-disabled');
+        if (qtySub) qtySub.classList.add('cell-disabled');
+        if (presInput) presInput.value = '';
+        if (qtyInput) qtyInput.value = '';
+        if (costgrEl) {
+            costgrEl.textContent = '—';
+            costgrEl.title = '';
+        }
+        if (costInput && parseFloat(costInput.value) < 0) costInput.value = 0;
+        const cost = Math.max(0, parseFloat(costInput?.value) || 0);
         tr.dataset.rowCost = cost;
-        resultEl.textContent = `$${cost.toFixed(2)}`;
+        if (resultEl) resultEl.textContent = `$${cost.toFixed(2)}`;
     } else {
-        presTd.classList.remove('cell-disabled');
-        costgrTd.classList.remove('cell-disabled');
-        qtyTd.classList.remove('cell-disabled');
-        if (parseFloat(costInput.value) < 0) costInput.value = 0;
-        if (parseFloat(presInput.value) < 0) presInput.value = 0;
-        if (parseFloat(qtyInput.value) < 0) qtyInput.value = 0;
-        const cost = Math.max(0, parseFloat(costInput.value) || 0);
-        const pres = Math.max(0, parseFloat(presInput.value) || 0);
-        const qty  = Math.max(0, parseFloat(qtyInput.value) || 0);
+        if (presSub) presSub.classList.remove('cell-disabled');
+        if (costgrSub) costgrSub.classList.remove('cell-disabled');
+        if (qtySub) qtySub.classList.remove('cell-disabled');
+        if (costInput && parseFloat(costInput.value) < 0) costInput.value = 0;
+        if (presInput && parseFloat(presInput.value) < 0) presInput.value = 0;
+        if (qtyInput && parseFloat(qtyInput.value) < 0) qtyInput.value = 0;
+        const cost = Math.max(0, parseFloat(costInput?.value) || 0);
+        const pres = Math.max(0, parseFloat(presInput?.value) || 0);
+        const qty  = Math.max(0, parseFloat(qtyInput?.value) || 0);
         let costoEnGr = 0, costoEnReceta = 0;
         if (pres > 0) costoEnGr = cost / pres;
         costoEnReceta = costoEnGr * qty;
-        if (costoEnGr > 0) {
-            let decimals = costoEnGr >= 1 ? 2 : 4;
-            costgrEl.textContent = costoEnGr.toFixed(decimals);
-        } else {
-            costgrEl.textContent = '—';
+        if (costgrEl) {
+            if (costoEnGr > 0) {
+                let decimals = costoEnGr >= 1 ? 2 : 4;
+                costgrEl.textContent = `$${costoEnGr.toFixed(decimals)}`;
+                costgrEl.title = `$${costoEnGr.toFixed(decimals)} por cada gr o unidad`;
+            } else {
+                costgrEl.textContent = '—';
+                costgrEl.title = '';
+            }
         }
         tr.dataset.rowCost = costoEnReceta;
-        resultEl.textContent = `$${costoEnReceta.toFixed(2)}`;
+        if (resultEl) resultEl.textContent = `$${costoEnReceta.toFixed(2)}`;
     }
 }
 
@@ -1567,6 +1780,38 @@ function recalcAll() {
     recalcFinal();
 }
 
+function updateProfitGauge(margin, base, profit) {
+    const gauge = document.getElementById('profit-gauge');
+    const icon = document.getElementById('gauge-icon');
+    const title = document.getElementById('gauge-title');
+    const desc = document.getElementById('gauge-desc');
+    if (!gauge || !icon || !title || !desc) return;
+    
+    gauge.classList.remove('gauge-tight', 'gauge-healthy', 'gauge-super', 'gauge-zero');
+    
+    if (base <= 0) {
+        gauge.classList.add('gauge-zero');
+        icon.textContent = '🧁';
+        title.textContent = 'Calculando Receta...';
+        desc.textContent = 'Agrega ingredientes para evaluar la rentabilidad';
+    } else if (margin < 20) {
+        gauge.classList.add('gauge-tight');
+        icon.textContent = '🍓';
+        title.textContent = `Margen Ajustado (${margin}%)`;
+        desc.textContent = `Ganancia: $${profit.toFixed(2)}. Mínimo margen de seguridad ante imprevistos.`;
+    } else if (margin <= 38) {
+        gauge.classList.add('gauge-healthy');
+        icon.textContent = '🍯';
+        title.textContent = `Margen Dulce & Saludable (${margin}%)`;
+        desc.textContent = `Ganancia: $${profit.toFixed(2)}. Excelente equilibrio para repostería artesanal.`;
+    } else {
+        gauge.classList.add('gauge-super');
+        icon.textContent = '👑';
+        title.textContent = `¡Super Rentable! (${margin}%)`;
+        desc.textContent = `Ganancia: $${profit.toFixed(2)}. Alto retorno y rentabilidad premium.`;
+    }
+}
+
 function recalcFinal() {
     if (parseFloat(document.getElementById('rounded-cost').value) < 0) document.getElementById('rounded-cost').value = 0;
     if (parseFloat(document.getElementById('profit-margin').value) < 0) document.getElementById('profit-margin').value = 0;
@@ -1577,12 +1822,20 @@ function recalcFinal() {
     updateTextWithPulse('final-price', `$${finalPrice.toFixed(2)}`);
     updateTextWithPulse('db-price-val', `$${finalPrice.toFixed(2)}`);
     updateTextWithPulse('db-margin-val', `${margin}%`);
+    const costDisplay = document.getElementById('sum-cost-display');
+    const profitDisplay = document.getElementById('sum-profit-display');
+    if (costDisplay) costDisplay.textContent = `$${base.toFixed(2)}`;
+    if (profitDisplay) profitDisplay.textContent = `+$${profit.toFixed(2)}`;
+
     const hintEl = document.getElementById('final-hint');
-    if (base > 0 && margin > 0) {
-        hintEl.textContent = `$${base.toFixed(2)} + ${margin}% ($${profit.toFixed(2)})`;
-    } else {
-        hintEl.textContent = '';
+    if (hintEl) {
+        if (base > 0 && margin > 0) {
+            hintEl.textContent = `Inversión $${base.toFixed(2)} + ${margin}% Ganancia ($${profit.toFixed(2)})`;
+        } else {
+            hintEl.textContent = 'Ingresa costos y margen para ver la ganancia';
+        }
     }
+    updateProfitGauge(margin, base, profit);
     saveDraftDebounced();
 }
 
@@ -1755,7 +2008,7 @@ function renderSavedRecipes() {
         const li = document.createElement('li');
         li.className = 'recipe-card';
         li.innerHTML = `
-            <div><h3>${r.name}</h3><p><i class="ri-calendar-line"></i> ${r.date}</p></div>
+            <div><h3>${escapeHtml(r.name)}</h3><p><i class="ri-calendar-line"></i> ${escapeHtml(r.date)}</p></div>
             <div class="recipe-card-actions">
                 <button class="btn-card-load"><i class="ri-folder-open-line"></i> Cargar</button>
                 <button class="btn-card-del"><i class="ri-delete-bin-6-line"></i></button>
@@ -1963,18 +2216,19 @@ function refreshInventory() {
         const stock = parseFloat(item.stock) || 0;
         const minStock = parseFloat(item.minStock) || 0;
         const isLow = minStock > 0 && stock <= minStock;
+        const safeId = escapeHtml(item.id);
         return `<tr>
-            <td><strong>${item.name}</strong></td>
-            <td>${item.category || '—'}</td>
-            <td>${item.presentation || '—'}</td>
+            <td><strong>${escapeHtml(item.name)}</strong></td>
+            <td>${escapeHtml(item.category || '—')}</td>
+            <td>${escapeHtml(item.presentation || '—')}</td>
             <td>${formatCurrency(item.price)}</td>
-            <td>${item.stock || '—'}</td>
-            <td>${item.minStock || '—'}</td>
+            <td>${escapeHtml(item.stock || '—')}</td>
+            <td>${escapeHtml(item.minStock || '—')}</td>
             <td><span class="status-badge ${isLow ? 'status-low' : 'status-ok'}">${isLow ? '⚠ Bajo' : '✓ OK'}</span></td>
             <td>
                 <div style="display:flex;gap:6px;">
-                    <button class="btn-card-load" onclick="editInventoryItem('${item.id}')"><i class="ri-edit-line"></i></button>
-                    <button class="btn-card-del" onclick="deleteInventoryItem('${item.id}')"><i class="ri-delete-bin-6-line"></i></button>
+                    <button class="btn-card-load" onclick="editInventoryItem('${safeId}')"><i class="ri-edit-line"></i></button>
+                    <button class="btn-card-del" onclick="deleteInventoryItem('${safeId}')"><i class="ri-delete-bin-6-line"></i></button>
                 </div>
             </td>
         </tr>`;
@@ -1982,24 +2236,24 @@ function refreshInventory() {
 }
 
 function initInventory() {
-    document.getElementById('btn-add-inventory').addEventListener('click', () => openInventoryForm());
-    document.getElementById('inv-search').addEventListener('input', refreshInventory);
+    document.getElementById('btn-add-inventory')?.addEventListener('click', () => openInventoryForm());
+    document.getElementById('inv-search')?.addEventListener('input', debounce(refreshInventory, 180));
 }
 
 function openInventoryForm(item = null) {
     const title = item ? 'Editar Ingrediente' : 'Nuevo Ingrediente';
-    document.getElementById('form-modal-title').innerHTML = `<i class="ri-store-3-line"></i> ${title}`;
+    document.getElementById('form-modal-title').innerHTML = `<i class="ri-store-3-line"></i> ${escapeHtml(title)}`;
     document.getElementById('form-modal-body').innerHTML = `
-        <div class="form-group"><label>Nombre del Ingrediente *</label><input type="text" id="fm-inv-name" value="${item?.name || ''}" placeholder="Ej: Harina de trigo"></div>
+        <div class="form-group"><label>Nombre del Ingrediente *</label><input type="text" id="fm-inv-name" value="${escapeHtml(item?.name || '')}" placeholder="Ej: Harina de trigo"></div>
         <div class="form-row">
-            <div class="form-group"><label>Categoría</label><input type="text" id="fm-inv-category" value="${item?.category || ''}" placeholder="Ej: Secos, Lácteos..."></div>
-            <div class="form-group"><label>Presentación</label><input type="text" id="fm-inv-presentation" value="${item?.presentation || ''}" placeholder="Ej: 1kg, 500ml"></div>
+            <div class="form-group"><label>Categoría</label><input type="text" id="fm-inv-category" value="${escapeHtml(item?.category || '')}" placeholder="Ej: Secos, Lácteos..."></div>
+            <div class="form-group"><label>Presentación</label><input type="text" id="fm-inv-presentation" value="${escapeHtml(item?.presentation || '')}" placeholder="Ej: 1kg, 500ml"></div>
         </div>
         <div class="form-row">
-            <div class="form-group"><label>Precio ($)</label><input type="number" id="fm-inv-price" value="${item?.price || ''}" step="0.01" min="0" placeholder="0.00"></div>
-            <div class="form-group"><label>Stock Actual</label><input type="number" id="fm-inv-stock" value="${item?.stock || ''}" step="0.01" min="0" placeholder="0"></div>
+            <div class="form-group"><label>Precio ($)</label><input type="number" id="fm-inv-price" value="${escapeHtml(item?.price || '')}" step="0.01" min="0" placeholder="0.00"></div>
+            <div class="form-group"><label>Stock Actual</label><input type="number" id="fm-inv-stock" value="${escapeHtml(item?.stock || '')}" step="0.01" min="0" placeholder="0"></div>
         </div>
-        <div class="form-group"><label>Stock Mínimo (alerta)</label><input type="number" id="fm-inv-min-stock" value="${item?.minStock || ''}" step="0.01" min="0" placeholder="0"></div>
+        <div class="form-group"><label>Stock Mínimo (alerta)</label><input type="number" id="fm-inv-min-stock" value="${escapeHtml(item?.minStock || '')}" step="0.01" min="0" placeholder="0"></div>
     `;
     document.getElementById('form-modal-save').onclick = () => saveInventoryItem(item?.id);
     openFormModal();
@@ -2103,11 +2357,12 @@ function refreshRecipesCatalog() {
         const margin = parseFloat(r.margin) || 30;
         const price = cost + cost * (margin / 100);
         const ingredients = ['ponque', 'relleno', 'decoracion'].reduce((sum, sec) => sum + (r.sections[sec]?.length || 0), 0);
+        const safeId = escapeHtml(r.id);
 
         return `<div class="recipe-catalog-card">
             <div class="recipe-catalog-header">
-                <h3>${r.name}</h3>
-                <span class="recipe-catalog-date"><i class="ri-calendar-line"></i> ${r.date}</span>
+                <h3>${escapeHtml(r.name)}</h3>
+                <span class="recipe-catalog-date"><i class="ri-calendar-line"></i> ${escapeHtml(r.date)}</span>
             </div>
             <div class="recipe-catalog-stats">
                 <div class="recipe-stat"><span class="recipe-stat-label">Costo</span><span class="recipe-stat-value">${formatCurrency(cost)}</span></div>
@@ -2115,8 +2370,8 @@ function refreshRecipesCatalog() {
                 <div class="recipe-stat"><span class="recipe-stat-label">Ingred.</span><span class="recipe-stat-value">${ingredients}</span></div>
             </div>
             <div class="recipe-catalog-actions">
-                <button class="btn btn-ghost" onclick="loadRecipeAndNavigate('${r.id}')"><i class="ri-calculator-line"></i> Abrir</button>
-                <button class="btn-card-del" onclick="deleteRecipeFromCatalog('${r.id}')"><i class="ri-delete-bin-6-line"></i></button>
+                <button class="btn btn-ghost" onclick="loadRecipeAndNavigate('${safeId}')"><i class="ri-calculator-line"></i> Abrir</button>
+                <button class="btn-card-del" onclick="deleteRecipeFromCatalog('${safeId}')"><i class="ri-delete-bin-6-line"></i></button>
             </div>
         </div>`;
     }).join('');
@@ -2135,7 +2390,7 @@ function deleteRecipeFromCatalog(id) {
 }
 
 function initRecipesCatalog() {
-    document.getElementById('recipes-search')?.addEventListener('input', refreshRecipesCatalog);
+    document.getElementById('recipes-search')?.addEventListener('input', debounce(refreshRecipesCatalog, 180));
     document.getElementById('btn-new-recipe-from-catalog')?.addEventListener('click', () => {
         navigateTo('calculator');
         newRecipe();
@@ -2171,39 +2426,40 @@ function refreshClients() {
     container.innerHTML = filtered.map(c => {
         const clientOrders = orders.filter(o => o.clientId === c.id);
         const initials = c.name.split(' ').filter(Boolean).map(w => w[0]).join('').toUpperCase().slice(0, 2);
+        const safeId = escapeHtml(c.id);
         return `<div class="client-card">
-            <div class="client-avatar">${initials}</div>
-            <h3>${c.name}</h3>
+            <div class="client-avatar">${escapeHtml(initials)}</div>
+            <h3>${escapeHtml(c.name)}</h3>
             <div class="client-info">
-                ${c.phone ? `<div class="client-info-row"><i class="ri-phone-line"></i> ${c.phone}</div>` : ''}
-                ${c.address ? `<div class="client-info-row"><i class="ri-map-pin-line"></i> ${c.address}</div>` : ''}
-                ${c.email ? `<div class="client-info-row"><i class="ri-mail-line"></i> ${c.email}</div>` : ''}
+                ${c.phone ? `<div class="client-info-row"><i class="ri-phone-line"></i> ${escapeHtml(c.phone)}</div>` : ''}
+                ${c.address ? `<div class="client-info-row"><i class="ri-map-pin-line"></i> ${escapeHtml(c.address)}</div>` : ''}
+                ${c.email ? `<div class="client-info-row"><i class="ri-mail-line"></i> ${escapeHtml(c.email)}</div>` : ''}
                 <div class="client-info-row"><i class="ri-shopping-bag-line"></i> ${clientOrders.length} pedido${clientOrders.length !== 1 ? 's' : ''}</div>
             </div>
             <div class="client-card-actions">
-                <button class="btn-card-load" onclick="editClient('${c.id}')"><i class="ri-edit-line"></i> Editar</button>
-                <button class="btn-card-del" onclick="deleteClient('${c.id}')"><i class="ri-delete-bin-6-line"></i></button>
+                <button class="btn-card-load" onclick="editClient('${safeId}')"><i class="ri-edit-line"></i> Editar</button>
+                <button class="btn-card-del" onclick="deleteClient('${safeId}')"><i class="ri-delete-bin-6-line"></i></button>
             </div>
         </div>`;
     }).join('');
 }
 
 function initClients() {
-    document.getElementById('btn-add-client').addEventListener('click', () => openClientForm());
-    document.getElementById('clients-search')?.addEventListener('input', refreshClients);
+    document.getElementById('btn-add-client')?.addEventListener('click', () => openClientForm());
+    document.getElementById('clients-search')?.addEventListener('input', debounce(refreshClients, 180));
 }
 
 function openClientForm(client = null) {
     const title = client ? 'Editar Cliente' : 'Nuevo Cliente';
-    document.getElementById('form-modal-title').innerHTML = `<i class="ri-contacts-line"></i> ${title}`;
+    document.getElementById('form-modal-title').innerHTML = `<i class="ri-contacts-line"></i> ${escapeHtml(title)}`;
     document.getElementById('form-modal-body').innerHTML = `
-        <div class="form-group"><label>Nombre *</label><input type="text" id="fm-cl-name" value="${client?.name || ''}" placeholder="Nombre completo"></div>
+        <div class="form-group"><label>Nombre *</label><input type="text" id="fm-cl-name" value="${escapeHtml(client?.name || '')}" placeholder="Nombre completo"></div>
         <div class="form-row">
-            <div class="form-group"><label>Teléfono</label><input type="text" id="fm-cl-phone" value="${client?.phone || ''}" placeholder="Ej: 0412-1234567"></div>
-            <div class="form-group"><label>Email</label><input type="email" id="fm-cl-email" value="${client?.email || ''}" placeholder="correo@ejemplo.com"></div>
+            <div class="form-group"><label>Teléfono</label><input type="text" id="fm-cl-phone" value="${escapeHtml(client?.phone || '')}" placeholder="Ej: 0412-1234567"></div>
+            <div class="form-group"><label>Email</label><input type="email" id="fm-cl-email" value="${escapeHtml(client?.email || '')}" placeholder="correo@ejemplo.com"></div>
         </div>
-        <div class="form-group"><label>Dirección</label><input type="text" id="fm-cl-address" value="${client?.address || ''}" placeholder="Dirección de entrega"></div>
-        <div class="form-group"><label>Notas</label><textarea id="fm-cl-notes" rows="2" placeholder="Preferencias, alergias, etc.">${client?.notes || ''}</textarea></div>
+        <div class="form-group"><label>Dirección</label><input type="text" id="fm-cl-address" value="${escapeHtml(client?.address || '')}" placeholder="Dirección de entrega"></div>
+        <div class="form-group"><label>Notas</label><textarea id="fm-cl-notes" rows="2" placeholder="Preferencias, alergias, etc.">${escapeHtml(client?.notes || '')}</textarea></div>
     `;
     document.getElementById('form-modal-save').onclick = () => saveClient(client?.id);
     openFormModal();
@@ -2351,29 +2607,30 @@ function refreshOrders() {
     container.innerHTML = filtered.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt)).map(o => {
         const nextStatus = getNextStatus(o.status);
         const nextLabel = nextStatus ? getStatusLabel(nextStatus) : null;
+        const safeId = escapeHtml(o.id);
         return `<div class="order-card">
             <div class="order-main">
-                <h3>${o.description || 'Sin descripción'}</h3>
+                <h3>${escapeHtml(o.description || 'Sin descripción')}</h3>
                 <div class="order-meta">
-                    <span><i class="ri-user-line"></i> ${o.clientName || 'Sin cliente'}</span>
-                    <span><i class="ri-calendar-line"></i> ${o.deliveryDate || '—'}</span>
-                    <span class="status-badge status-${o.status}">${getStatusLabel(o.status)}</span>
+                    <span><i class="ri-user-line"></i> ${escapeHtml(o.clientName || 'Sin cliente')}</span>
+                    <span><i class="ri-calendar-line"></i> ${escapeHtml(o.deliveryDate || '—')}</span>
+                    <span class="status-badge status-${escapeHtml(o.status)}">${escapeHtml(getStatusLabel(o.status))}</span>
                 </div>
             </div>
             <div class="order-price">${formatCurrency(o.price)}</div>
             <div class="order-actions">
-                ${nextLabel ? `<button class="btn btn-primary" onclick="advanceOrderStatus('${o.id}')"><i class="ri-arrow-right-line"></i> ${nextLabel}</button>` : ''}
-                ${o.recipeId ? `<button class="btn btn-ghost" onclick="viewProductionSheet('${o.id}')" title="Ficha de Producción"><i class="ri-survey-line"></i></button>` : ''}
-                <button class="btn btn-ghost" onclick="viewOrderInvoice('${o.id}')" title="Ver Recibo"><i class="ri-file-list-3-line"></i></button>
-                <button class="btn btn-ghost" onclick="editOrder('${o.id}')"><i class="ri-edit-line"></i></button>
-                <button class="btn-card-del" onclick="deleteOrder('${o.id}')"><i class="ri-delete-bin-6-line"></i></button>
+                ${nextLabel ? `<button class="btn btn-primary" onclick="advanceOrderStatus('${safeId}')"><i class="ri-arrow-right-line"></i> ${escapeHtml(nextLabel)}</button>` : ''}
+                ${o.recipeId ? `<button class="btn btn-ghost" onclick="viewProductionSheet('${safeId}')" title="Ficha de Producción"><i class="ri-survey-line"></i></button>` : ''}
+                <button class="btn btn-ghost" onclick="viewOrderInvoice('${safeId}')" title="Ver Recibo"><i class="ri-file-list-3-line"></i></button>
+                <button class="btn btn-ghost" onclick="editOrder('${safeId}')"><i class="ri-edit-line"></i></button>
+                <button class="btn-card-del" onclick="deleteOrder('${safeId}')"><i class="ri-delete-bin-6-line"></i></button>
             </div>
         </div>`;
     }).join('');
 }
 
 function initOrders() {
-    document.getElementById('btn-add-order').addEventListener('click', () => openOrderForm());
+    document.getElementById('btn-add-order')?.addEventListener('click', () => openOrderForm());
     document.querySelectorAll('.filter-btn').forEach(btn => {
         btn.addEventListener('click', () => {
             document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
@@ -2422,14 +2679,14 @@ function initOrders() {
 
     // Close production sheet modal
     document.getElementById('btn-close-prod-modal')?.addEventListener('click', () => {
-        document.getElementById('prod-modal-overlay').classList.add('hidden');
+        document.getElementById('prod-modal-overlay')?.classList.add('hidden');
     });
     document.getElementById('btn-close-prod-modal-btn')?.addEventListener('click', () => {
-        document.getElementById('prod-modal-overlay').classList.add('hidden');
+        document.getElementById('prod-modal-overlay')?.classList.add('hidden');
     });
     document.getElementById('prod-modal-overlay')?.addEventListener('click', (e) => {
         if (e.target === e.currentTarget) {
-            document.getElementById('prod-modal-overlay').classList.add('hidden');
+            document.getElementById('prod-modal-overlay')?.classList.add('hidden');
         }
     });
 }
@@ -2437,12 +2694,12 @@ function initOrders() {
 function openOrderForm(order = null) {
     const title = order ? 'Editar Pedido' : 'Nuevo Pedido';
     const clients = getClients();
-    const clientOptions = clients.map(c => `<option value="${c.id}" ${order?.clientId === c.id ? 'selected' : ''}>${c.name}</option>`).join('');
+    const clientOptions = clients.map(c => `<option value="${escapeHtml(c.id)}" ${order?.clientId === c.id ? 'selected' : ''}>${escapeHtml(c.name)}</option>`).join('');
 
     const recipes = getSavedRecipes();
-    const recipeOptions = recipes.map(r => `<option value="${r.id}" ${order?.recipeId === r.id ? 'selected' : ''}>${r.name}</option>`).join('');
+    const recipeOptions = recipes.map(r => `<option value="${escapeHtml(r.id)}" ${order?.recipeId === r.id ? 'selected' : ''}>${escapeHtml(r.name)}</option>`).join('');
 
-    document.getElementById('form-modal-title').innerHTML = `<i class="ri-shopping-bag-3-line"></i> ${title}`;
+    document.getElementById('form-modal-title').innerHTML = `<i class="ri-shopping-bag-3-line"></i> ${escapeHtml(title)}`;
     document.getElementById('form-modal-body').innerHTML = `
         <div class="form-group"><label>Vincular a Receta (Opcional)</label>
             <select id="fm-ord-recipe"><option value="">— Sin receta vinculada —</option>${recipeOptions}</select>
@@ -2450,14 +2707,14 @@ function openOrderForm(order = null) {
         <div class="form-group"><label>Cliente</label>
             <select id="fm-ord-client"><option value="">— Seleccionar cliente —</option>${clientOptions}<option value="__new">+ Escribir nombre</option></select>
         </div>
-        <div class="form-group hidden" id="fm-ord-client-name-wrap"><label>Nombre del Cliente</label><input type="text" id="fm-ord-client-name" value="${order?.clientName || ''}" placeholder="Nombre"></div>
-        <div class="form-group"><label>Descripción del Pedido *</label><input type="text" id="fm-ord-desc" value="${order?.description || ''}" placeholder="Ej: Torta de chocolate 3 pisos"></div>
+        <div class="form-group hidden" id="fm-ord-client-name-wrap"><label>Nombre del Cliente</label><input type="text" id="fm-ord-client-name" value="${escapeHtml(order?.clientName || '')}" placeholder="Nombre"></div>
+        <div class="form-group"><label>Descripción del Pedido *</label><input type="text" id="fm-ord-desc" value="${escapeHtml(order?.description || '')}" placeholder="Ej: Torta de chocolate 3 pisos"></div>
         <div class="form-row">
-            <div class="form-group"><label>Precio de Venta ($)</label><input type="number" id="fm-ord-price" value="${order?.price || ''}" step="0.01" min="0" placeholder="0.00"></div>
-            <div class="form-group"><label>Costo de Producción ($)</label><input type="number" id="fm-ord-cost" value="${order?.cost || ''}" step="0.01" min="0" placeholder="0.00"></div>
+            <div class="form-group"><label>Precio de Venta ($)</label><input type="number" id="fm-ord-price" value="${escapeHtml(order?.price || '')}" step="0.01" min="0" placeholder="0.00"></div>
+            <div class="form-group"><label>Costo de Producción ($)</label><input type="number" id="fm-ord-cost" value="${escapeHtml(order?.cost || '')}" step="0.01" min="0" placeholder="0.00"></div>
         </div>
         <div class="form-row">
-            <div class="form-group"><label>Fecha de Entrega</label><input type="date" id="fm-ord-date" value="${order?.deliveryDate || ''}"></div>
+            <div class="form-group"><label>Fecha de Entrega</label><input type="date" id="fm-ord-date" value="${escapeHtml(order?.deliveryDate || '')}"></div>
             <div class="form-group"><label>Estado</label>
                 <select id="fm-ord-status">
                     <option value="pending" ${order?.status === 'pending' ? 'selected' : ''}>Pendiente</option>
@@ -2467,7 +2724,7 @@ function openOrderForm(order = null) {
                 </select>
             </div>
         </div>
-        <div class="form-group"><label>Notas</label><textarea id="fm-ord-notes" rows="2" placeholder="Notas adicionales...">${order?.notes || ''}</textarea></div>
+        <div class="form-group"><label>Notas</label><textarea id="fm-ord-notes" rows="2" placeholder="Notas adicionales...">${escapeHtml(order?.notes || '')}</textarea></div>
     `;
 
     const clientSelect = document.getElementById('fm-ord-client');
@@ -2779,7 +3036,7 @@ function viewProductionSheet(id) {
         items.forEach(item => {
             if (item.type === 'fixed') {
                 rowsHtml += `<tr>
-                    <td style="padding-left: 20px;"><strong>${item.name}</strong> (Costo Fijo)</td>
+                    <td style="padding-left: 20px;"><strong>${escapeHtml(item.name)}</strong> (Costo Fijo)</td>
                     <td style="text-align: right;">—</td>
                     <td style="text-align: right;">—</td>
                     <td style="text-align: center;"><span class="status-badge status-ok">N/A</span></td>
@@ -2793,9 +3050,9 @@ function viewProductionSheet(id) {
                 const hasEnough = invItem && currentStock >= qtyNeeded;
 
                 rowsHtml += `<tr>
-                    <td style="padding-left: 20px;"><strong>${item.name}</strong></td>
-                    <td style="text-align: right; font-weight: 600;">${qtyNeeded} ${invItem?.presentation || 'gr/u'}</td>
-                    <td style="text-align: right;">${invItem ? `${currentStock} ${invItem.presentation || ''}` : '<span style="color: var(--danger);">No registrado</span>'}</td>
+                    <td style="padding-left: 20px;"><strong>${escapeHtml(item.name)}</strong></td>
+                    <td style="text-align: right; font-weight: 600;">${qtyNeeded} ${escapeHtml(invItem?.presentation || 'gr/u')}</td>
+                    <td style="text-align: right;">${invItem ? `${currentStock} ${escapeHtml(invItem.presentation || '')}` : '<span style="color: var(--danger);">No registrado</span>'}</td>
                     <td style="text-align: center;">
                         <span class="status-badge ${hasEnough ? 'status-ok' : 'status-low'}">
                             ${hasEnough ? '✓ Suficiente' : (invItem ? '⚠ Falta Stock' : '✗ Sin Registro')}
@@ -2951,9 +3208,9 @@ function refreshFinances() {
             const cost = parseFloat(o.cost) || 0;
             const profit = price - cost;
             return `<tr>
-                <td>${o.deliveryDate || o.createdAt || '—'}</td>
-                <td>${o.clientName || '—'}</td>
-                <td>${o.description || '—'}</td>
+                <td>${escapeHtml(o.deliveryDate || o.createdAt || '—')}</td>
+                <td>${escapeHtml(o.clientName || '—')}</td>
+                <td>${escapeHtml(o.description || '—')}</td>
                 <td>${formatCurrency(cost)}</td>
                 <td>${formatCurrency(price)}</td>
                 <td style="color: ${profit >= 0 ? 'var(--success)' : 'var(--danger)'}; font-weight: 700;">${formatCurrency(profit)}</td>

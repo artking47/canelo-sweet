@@ -26,8 +26,11 @@
         @keyframes pulse { 0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(105, 111, 199, 0.4); } 70% { transform: scale(1.05); box-shadow: 0 0 0 20px rgba(105, 111, 199, 0); } 100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(105, 111, 199, 0); } }
     </style>
     <!-- PWA Settings -->
+    <link rel="icon" type="image/png" href="icon-192.png">
+    <link rel="shortcut icon" href="icon-192.png">
     <link rel="manifest" href="manifest.json">
     <meta name="theme-color" content="#696fc7">
+    <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
     <meta name="apple-mobile-web-app-title" content="Canelo Sweet">
@@ -202,8 +205,14 @@
         <section class="view" id="view-calculator">
             <div class="view-header">
                 <div class="view-header-left">
-                    <h1><i class="ri-calculator-line"></i> Calculadora de Costos</h1>
-                    <p class="view-subtitle">Calcula el costo y precio de venta de tus productos</p>
+                    <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap;">
+                        <h1><i class="ri-calculator-line"></i> Calculadora de Costos</h1>
+                        <div class="chef-companion-pill" id="chef-companion-pill" title="Haz clic para ver otro tip pastelero">
+                            <span class="chef-avatar">🧁</span>
+                            <span class="chef-tip" id="chef-tip-text">Tip: Mantén tus márgenes sobre 30% para cubrir mermas e imprevistos.</span>
+                        </div>
+                    </div>
+                    <p class="view-subtitle">Calcula con precisión tus recetas y optimiza tu ganancia artesanal</p>
                 </div>
                 <div class="view-header-right">
                     <div class="recipe-name-wrap">
@@ -244,12 +253,50 @@
                     </div>
 
                     <div class="formula-banner">
-                        <div class="formula-icon"><i class="ri-calculator-line"></i></div>
+                        <div class="formula-icon"><i class="ri-scales-line"></i></div>
                         <div class="formula-text">
-                            <strong>Fórmula de Costos:</strong>
-                            <span class="formula-chip">Costo en gr = Costo del producto ÷ Presentación</span>
-                            <span class="formula-sep"><i class="ri-arrow-right-line"></i></span>
-                            <span class="formula-chip">Costo en receta = Costo en gr × Cantidad en receta</span>
+                            <strong>Escandallo Dinámico:</strong>
+                            <span>El costo unitario y subtotal se calculan en tiempo real según la presentación y porción usada.</span>
+                        </div>
+                    </div>
+
+                    <!-- ATRIBUTOS Y ATAJOS RÁPIDOS DE INGREDIENTES DULCES -->
+                    <div class="quick-ingredients-card">
+                        <div class="quick-ingredients-head">
+                            <div class="quick-head-left">
+                                <span class="quick-tag-badge"><i class="ri-magic-line"></i> Atajos Dulces</span>
+                                <strong>Ingredientes habituales:</strong>
+                                <span class="quick-desc">Añade con 1 clic al ponqué</span>
+                            </div>
+                        </div>
+                        <div class="quick-chips-row">
+                            <button type="button" class="quick-chip" data-name="Harina de Trigo" data-pres="1000" data-cost="1.20" data-qty="250" title="1000g a $1.20 (usa 250g)">
+                                🌾 Harina (1kg)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Mantequilla Sin Sal" data-pres="500" data-cost="3.50" data-qty="200" title="500g a $3.50 (usa 200g)">
+                                🧈 Mantequilla (500g)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Azúcar Refinada" data-pres="1000" data-cost="1.10" data-qty="200" title="1000g a $1.10 (usa 200g)">
+                                🍬 Azúcar (1kg)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Huevos" data-pres="12" data-cost="2.40" data-qty="4" title="12u a $2.40 (usa 4u)">
+                                🥚 Huevos (12u)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Chocolate Bitter" data-pres="500" data-cost="4.50" data-qty="150" title="500g a $4.50 (usa 150g)">
+                                🍫 Chocolate (500g)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Leche Entera" data-pres="1000" data-cost="1.30" data-qty="200" title="1000ml a $1.30 (usa 200ml)">
+                                🥛 Leche (1L)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Esencia de Vainilla" data-pres="100" data-cost="2.00" data-qty="10" title="100ml a $2.00 (usa 10ml)">
+                                ✨ Vainilla (100ml)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Crema de Leche" data-pres="1000" data-cost="4.20" data-qty="250" title="1000g a $4.20 (usa 250g)">
+                                🍰 Crema de Leche (1L)
+                            </button>
+                            <button type="button" class="quick-chip" data-name="Polvo de Hornear" data-pres="100" data-cost="1.50" data-qty="10" title="100g a $1.50 (usa 10g)">
+                                🥄 Polvo Hornear (100g)
+                            </button>
                         </div>
                     </div>
 
@@ -264,9 +311,18 @@
                                 <div class="section-subtotal">Subtotal: <span id="sub-ponque">$0.00</span></div>
                             </div>
                         </div>
-                        <div class="ingredient-list" id="tbody-ponque"></div>
+                        <div class="ledger-table-wrap">
+                            <div class="ledger-head">
+                                <span class="col-th th-name">Ingrediente & Tipo</span>
+                                <span class="col-th th-buy">Compra (Presentación & Precio)</span>
+                                <span class="col-th th-qty">Cantidad en Receta</span>
+                                <span class="col-th th-cost">Subtotal</span>
+                                <span class="col-th th-act"></span>
+                            </div>
+                            <div class="ingredient-list ledger-body" id="tbody-ponque"></div>
+                        </div>
                         <button class="btn btn-add" data-section="ponque">
-                            <i class="ri-add-circle-line"></i> Agregar Ingrediente
+                            <i class="ri-add-line"></i> Agregar Ingrediente al Ponqué
                         </button>
                     </section>
 
@@ -286,9 +342,18 @@
                             </div>
                         </div>
                         <div id="content-relleno">
-                            <div class="ingredient-list" id="tbody-relleno"></div>
+                            <div class="ledger-table-wrap">
+                                <div class="ledger-head">
+                                    <span class="col-th th-name">Ingrediente & Tipo</span>
+                                    <span class="col-th th-buy">Compra (Presentación & Precio)</span>
+                                    <span class="col-th th-qty">Cantidad en Receta</span>
+                                    <span class="col-th th-cost">Subtotal</span>
+                                    <span class="col-th th-act"></span>
+                                </div>
+                                <div class="ingredient-list ledger-body" id="tbody-relleno"></div>
+                            </div>
                             <button class="btn btn-add" data-section="relleno">
-                                <i class="ri-add-circle-line"></i> Agregar Ingrediente
+                                <i class="ri-add-line"></i> Agregar Ingrediente al Relleno
                             </button>
                         </div>
                         <div class="section-disabled-msg hidden" id="disabled-relleno">
@@ -312,9 +377,18 @@
                             </div>
                         </div>
                         <div id="content-decoracion">
-                            <div class="ingredient-list" id="tbody-decoracion"></div>
+                            <div class="ledger-table-wrap">
+                                <div class="ledger-head">
+                                    <span class="col-th th-name">Ingrediente & Tipo</span>
+                                    <span class="col-th th-buy">Compra (Presentación & Precio)</span>
+                                    <span class="col-th th-qty">Cantidad en Receta</span>
+                                    <span class="col-th th-cost">Subtotal</span>
+                                    <span class="col-th th-act"></span>
+                                </div>
+                                <div class="ingredient-list ledger-body" id="tbody-decoracion"></div>
+                            </div>
                             <button class="btn btn-add" data-section="decoracion">
-                                <i class="ri-add-circle-line"></i> Agregar Ingrediente
+                                <i class="ri-add-line"></i> Agregar Material de Decoración
                             </button>
                         </div>
                         <div class="section-disabled-msg hidden" id="disabled-decoracion">
@@ -350,12 +424,18 @@
                     </div>
 
                     <div class="summary-group">
-                        <label for="rounded-cost">Costo Base a Usar (Redondeo)</label>
+                        <div class="summary-label-row">
+                            <label for="rounded-cost">Costo Base a Usar (Redondeo)</label>
+                            <div class="quick-round-actions">
+                                <button type="button" class="btn-micro-round" id="btn-round-exact" title="Restaurar a costo exacto">Exacto</button>
+                                <button type="button" class="btn-micro-round" id="btn-round-ceil" title="Redondear al entero superior">+ Entero</button>
+                            </div>
+                        </div>
                         <div class="input-with-icon">
                             <span class="input-icon">$</span>
                             <input type="number" id="rounded-cost" step="0.01" value="0.00">
                         </div>
-                        <small>Se llena automáticamente. Edítalo para redondear.</small>
+                        <small>Se llena automáticamente. Edítalo o usa los atajos para redondear.</small>
                     </div>
 
                     <div class="summary-group">
@@ -372,14 +452,38 @@
                         </div>
                     </div>
 
+                    <!-- DESGLOSE FINANCIERO CLARO (INVERSIÓN vs GANANCIA) -->
+                    <div class="financial-breakdown-card">
+                        <div class="fin-card-item">
+                            <span class="fin-card-label"><i class="ri-wallet-3-line"></i> Inversión Base</span>
+                            <strong class="fin-card-val" id="sum-cost-display">$0.00</strong>
+                        </div>
+                        <div class="fin-card-sep">+</div>
+                        <div class="fin-card-item profit-item">
+                            <span class="fin-card-label"><i class="ri-hand-coin-line"></i> Ganancia Neta</span>
+                            <strong class="fin-card-val text-profit" id="sum-profit-display">+$0.00</strong>
+                        </div>
+                    </div>
+
+                    <!-- SEMÁFORO DE RENTABILIDAD DULCE -->
+                    <div id="profit-gauge" class="profit-gauge-card gauge-healthy">
+                        <div class="gauge-icon" id="gauge-icon">🍯</div>
+                        <div class="gauge-info">
+                            <div class="gauge-title" id="gauge-title">Margen Dulce & Saludable (30%)</div>
+                            <div class="gauge-desc" id="gauge-desc">Equilibrio ideal para repostería artesanal</div>
+                        </div>
+                    </div>
+
                     <div class="final-box">
                         <div class="final-box-inner">
-                            <span class="final-label">Precio de Venta</span>
+                            <span class="final-label"><i class="ri-price-tag-3-line"></i> Precio Sugerido de Venta</span>
                             <span class="final-price" id="final-price">$0.00</span>
-                            <span class="final-hint" id="final-hint"></span>
+                            <div class="final-equation-pill">
+                                <span class="final-hint" id="final-hint">Inversión $0.00 + 30% Ganancia ($0.00)</span>
+                            </div>
                         </div>
                         <button id="btn-invoice" class="btn btn-invoice">
-                            <i class="ri-file-list-3-line"></i> Generar Presupuesto
+                            <i class="ri-file-list-3-line"></i> Generar Presupuesto al Cliente
                         </button>
                     </div>
                 </aside>
@@ -741,39 +845,56 @@
     </div>
 
     <!-- ═══════════════ INGREDIENT ROW TEMPLATE ═══════════════ -->
+    <!-- ═══════════════ INGREDIENT ROW TEMPLATE (ARTISAN EDITORIAL LEDGER) ═══════════════ -->
     <template id="row-template">
-        <div class="ingredient-card ingredient-row">
-            <div class="ing-cell col-name">
-                <input type="text" class="inp inp-name" placeholder="Ingrediente...">
+        <div class="ingredient-card ledger-row">
+            <!-- 1. Ingrediente & Tipo -->
+            <div class="ledger-col col-name">
+                <span class="ing-dot"></span>
+                <div class="name-inputs-stack">
+                    <input type="text" class="inp inp-name" placeholder="Nombre del ingrediente (ej. Harina)...">
+                    <select class="inp inp-type" title="Tipo de cálculo">
+                        <option value="formula">Porción (Fórmula)</option>
+                        <option value="fixed">Costo Fijo (Topper/Caja)</option>
+                    </select>
+                </div>
             </div>
-            <div class="ing-cell col-type">
-                <select class="inp inp-type">
-                    <option value="formula">Fórmula</option>
-                    <option value="fixed">Costo Fijo</option>
-                </select>
+
+            <!-- 2. Compra: Presentación & Precio con Costo Unitario -->
+            <div class="ledger-col col-buy ing-cell">
+                <div class="buy-inputs-pair">
+                    <div class="unit-input-group">
+                        <input type="number" class="inp inp-pres" step="0.01" min="0" placeholder="1000">
+                        <span class="unit-adornment">gr/ml</span>
+                    </div>
+                    <span class="buy-divider">·</span>
+                    <div class="unit-input-group dollar-group">
+                        <span class="dollar-adornment">$</span>
+                        <input type="number" class="inp inp-cost" step="0.01" min="0" placeholder="0.00">
+                    </div>
+                </div>
+                <div class="unit-cost-caption">
+                    <span class="auto-value data-mono unit-cost-tag" data-field="costgr">—</span>
+                    <span class="unit-cost-text">costo unitario</span>
+                </div>
             </div>
-            <div class="ing-cell col-pres">
-                <label class="cell-lbl">Presentación</label>
-                <input type="number" class="inp inp-pres" step="0.01" min="0" placeholder="1000">
+
+            <!-- 3. Cantidad en Receta -->
+            <div class="ledger-col col-qty ing-cell">
+                <div class="unit-input-group">
+                    <input type="number" class="inp inp-qty" step="0.01" min="0" placeholder="250">
+                    <span class="unit-adornment">gr/ml</span>
+                </div>
             </div>
-            <div class="ing-cell col-cost">
-                <label class="cell-lbl">Costo ($)</label>
-                <input type="number" class="inp inp-cost" step="0.01" min="0" placeholder="0.00">
-            </div>
-            <div class="ing-cell col-costgr">
-                <label class="cell-lbl">Costo gr/u</label>
-                <span class="auto-value data-mono" data-field="costgr">—</span>
-            </div>
-            <div class="ing-cell col-qty">
-                <label class="cell-lbl">Cant. Receta</label>
-                <input type="number" class="inp inp-qty" step="0.01" min="0" placeholder="1000">
-            </div>
-            <div class="ing-cell col-result">
-                <label class="cell-lbl">Total</label>
+
+            <!-- 4. Subtotal Resultante -->
+            <div class="ledger-col col-result">
                 <span class="auto-value result-value data-mono" data-field="result">$0.00</span>
             </div>
-            <div class="ing-cell col-action">
-                <button class="btn-del" title="Eliminar"><i class="ri-delete-bin-6-line"></i></button>
+
+            <!-- 5. Eliminar -->
+            <div class="ledger-col col-act">
+                <button type="button" class="btn-del" title="Eliminar ingrediente"><i class="ri-close-line"></i></button>
             </div>
         </div>
     </template>
@@ -972,6 +1093,10 @@
             <button id="btn-login-google" class="btn-google">
                 <img src="https://www.gstatic.com/firebasejs/ui/2.0.0/images/auth/google.svg" alt="Google Logo">
                 Google
+            </button>
+
+            <button type="button" id="btn-login-local" class="btn btn-secondary btn-full" style="margin-top: 10px; font-size: 13.5px; justify-content: center;">
+                <i class="ri-database-2-line"></i> Continuar en Modo Local (Sin Conexión)
             </button>
         </div>
     </div>
