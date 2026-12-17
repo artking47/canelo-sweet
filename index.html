@@ -2,9 +2,20 @@
 <html lang="es">
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+    <meta name="color-scheme" content="light dark">
     <title>Canelo Sweet — Sistema de Gestión de Pastelería</title>
-    <meta name="description" content="Sistema completo de gestión para pastelería: calculadora de costos, inventario, recetas, clientes, pedidos y finanzas.">
+    <meta name="description" content="Sistema completo de gestión para pastelería: calculadora de costos, inventario, recetas, clientes, pedidos, listas de ingredientes y finanzas.">
+    <script>
+        (function() {
+            try {
+                var saved = localStorage.getItem('sweetcalc_theme');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                var theme = saved || (prefersDark ? 'dark' : 'light');
+                document.documentElement.setAttribute('data-theme', theme);
+            } catch (e) {}
+        })();
+    </script>
     <!-- Google Fonts: Outfit y Inter -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -16,20 +27,23 @@
     <!-- Splash Screen -->
     <style>
         #splash-screen {
-            position: fixed; top: 0; left: 0; width: 100%; height: 100%;
-            background: #fff; z-index: 9999;
+            position: fixed; inset: 0; width: 100%; height: 100dvh;
+            background: #F7F8FC; z-index: 9999;
             display: flex; flex-direction: column; align-items: center; justify-content: center;
-            transition: opacity 0.6s ease, visibility 0.6s ease;
+            transition: opacity 0.25s ease, visibility 0.25s ease;
         }
+        [data-theme="dark"] #splash-screen { background: #090B14; }
         #splash-screen.hidden { opacity: 0; visibility: hidden; pointer-events: none; }
-        .splash-logo { width: 140px; height: 140px; border-radius: 50%; object-fit: cover; animation: pulse 2s infinite ease-in-out; }
-        @keyframes pulse { 0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(105, 111, 199, 0.4); } 70% { transform: scale(1.05); box-shadow: 0 0 0 20px rgba(105, 111, 199, 0); } 100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(105, 111, 199, 0); } }
+        .splash-logo { width: 120px; height: 120px; border-radius: 50%; object-fit: cover; animation: pulse 1.6s infinite ease-in-out; }
+        @keyframes pulse { 0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(105, 111, 199, 0.4); } 70% { transform: scale(1.04); box-shadow: 0 0 0 18px rgba(105, 111, 199, 0); } 100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(105, 111, 199, 0); } }
     </style>
     <!-- PWA Settings -->
     <link rel="icon" type="image/png" href="icon-192.png">
     <link rel="shortcut icon" href="icon-192.png">
     <link rel="manifest" href="manifest.json">
-    <meta name="theme-color" content="#696fc7">
+    <meta name="theme-color" id="meta-theme-color" content="#F7F8FC">
+    <meta name="theme-color" media="(prefers-color-scheme: light)" content="#F7F8FC">
+    <meta name="theme-color" media="(prefers-color-scheme: dark)" content="#090B14">
     <meta name="mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-capable" content="yes">
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -72,6 +86,10 @@
                 <i class="ri-book-3-line"></i>
                 <span>Mis Recetas</span>
             </li>
+            <li class="sidebar-item" data-view="ingredient-lists">
+                <i class="ri-file-list-2-line"></i>
+                <span>Listas por Persona</span>
+            </li>
             <li class="sidebar-item" data-view="clients">
                 <i class="ri-contacts-line"></i>
                 <span>Clientes</span>
@@ -108,19 +126,35 @@
         </div>
     </nav>
 
+    <!-- ═══════════════ MOBILE TOP BAR ═══════════════ -->
+    <header class="mobile-top-bar" id="mobile-top-bar">
+        <div class="mob-top-brand">
+            <img src="/logo-main.png" alt="Canelo Sweet" class="mob-top-logo">
+            <span class="mob-top-title">Canelo Sweet</span>
+        </div>
+        <div class="mob-top-actions">
+            <button type="button" id="btn-mobile-top-theme" class="mob-icon-btn" title="Cambiar tema" aria-label="Cambiar modo oscuro o claro">
+                <i class="ri-moon-line" id="mobile-top-theme-icon"></i>
+            </button>
+        </div>
+    </header>
+
     <!-- ═══════════════ MOBILE BOTTOM BAR ═══════════════ -->
     <nav class="mobile-bottom-bar" id="mobile-bottom-bar">
         <button class="mob-tab active" data-view="dashboard"><i class="ri-dashboard-3-line"></i><span>Inicio</span></button>
         <button class="mob-tab" data-view="calculator"><i class="ri-calculator-line"></i><span>Costos</span></button>
-        <button class="mob-tab" data-view="inventory"><i class="ri-store-3-line"></i><span>Inventario</span></button>
+        <button class="mob-tab" data-view="ingredient-lists"><i class="ri-file-list-2-line"></i><span>Listas</span></button>
         <button class="mob-tab" data-view="orders"><i class="ri-shopping-bag-3-line"></i><span>Pedidos</span></button>
         <button class="mob-tab" data-view="more" id="mob-more-btn"><i class="ri-more-2-fill"></i><span>Más</span></button>
     </nav>
     <div class="mob-more-menu hidden" id="mob-more-menu">
+        <button class="mob-more-item" data-view="inventory"><i class="ri-store-3-line"></i> Inventario</button>
         <button class="mob-more-item" data-view="recipes"><i class="ri-book-3-line"></i> Mis Recetas</button>
         <button class="mob-more-item" data-view="clients"><i class="ri-contacts-line"></i> Clientes</button>
         <button class="mob-more-item" data-view="finances"><i class="ri-money-dollar-box-line"></i> Finanzas</button>
         <button class="mob-more-item" data-view="settings"><i class="ri-settings-4-line"></i> Ajustes</button>
+        <div class="mob-more-divider"></div>
+        <button class="mob-more-item" type="button" id="btn-mobile-theme-toggle"><i class="ri-moon-line" id="mobile-theme-icon"></i> <span id="mobile-theme-label">Modo Oscuro</span></button>
     </div>
 
     <!-- ═══════════════ MAIN WRAPPER ═══════════════ -->
@@ -214,14 +248,17 @@
                     </div>
                     <p class="view-subtitle">Calcula con precisión tus recetas y optimiza tu ganancia artesanal</p>
                 </div>
-                <div class="view-header-right">
+                <div class="view-header-right calc-header-actions">
                     <div class="recipe-name-wrap">
                         <input type="text" id="recipe-name" placeholder="Nombre de la receta..." autocomplete="off">
                         <i class="ri-edit-line"></i>
                     </div>
-                    <button id="btn-new" class="btn btn-ghost"><i class="ri-add-line"></i> Nueva</button>
-                    <button id="btn-save" class="btn btn-primary"><i class="ri-save-3-line"></i> Guardar</button>
-                    <button id="btn-load" class="btn btn-secondary"><i class="ri-folder-open-line"></i> Cargar</button>
+                    <div class="calc-action-btns">
+                        <button id="btn-new" class="btn btn-ghost"><i class="ri-add-line"></i> Nueva</button>
+                        <button id="btn-save" class="btn btn-primary"><i class="ri-save-3-line"></i> Guardar</button>
+                        <button id="btn-load" class="btn btn-secondary"><i class="ri-folder-open-line"></i> Recetas</button>
+                        <button id="btn-open-saved-quotes" class="btn btn-secondary"><i class="ri-file-copy-2-line"></i> Presupuestos</button>
+                    </div>
                 </div>
             </div>
 
@@ -433,7 +470,7 @@
                         </div>
                         <div class="input-with-icon">
                             <span class="input-icon">$</span>
-                            <input type="number" id="rounded-cost" step="0.01" value="0.00">
+                            <input type="number" id="rounded-cost" inputmode="decimal" step="0.01" value="0.00">
                         </div>
                         <small>Se llena automáticamente. Edítalo o usa los atajos para redondear.</small>
                     </div>
@@ -447,7 +484,7 @@
                             <button class="btn-margin" data-margin="60">60%</button>
                         </div>
                         <div class="input-with-icon input-suffix">
-                            <input type="number" id="profit-margin" step="1" value="30" min="0">
+                            <input type="number" id="profit-margin" inputmode="decimal" step="1" value="30" min="0">
                             <span class="input-icon">%</span>
                         </div>
                     </div>
@@ -484,6 +521,9 @@
                         </div>
                         <button id="btn-invoice" class="btn btn-invoice">
                             <i class="ri-file-list-3-line"></i> Generar Presupuesto al Cliente
+                        </button>
+                        <button type="button" id="btn-saved-quotes-panel" class="btn btn-secondary btn-full" style="margin-top: 10px; justify-content: center;">
+                            <i class="ri-folder-history-line"></i> Ver Presupuestos Guardados <span class="quotes-count-pill" id="saved-quotes-count">0</span>
                         </button>
                     </div>
                 </aside>
@@ -557,6 +597,51 @@
                 <i class="ri-book-open-line"></i>
                 <h3>No tienes recetas guardadas</h3>
                 <p>Ve a la Calculadora para crear y guardar tu primera receta</p>
+            </div>
+        </section>
+
+        <!-- ═══════════════ VIEW: INGREDIENT LISTS BY PERSON ═══════════════ -->
+        <section class="view" id="view-ingredient-lists">
+            <div class="view-header">
+                <div class="view-header-left">
+                    <h1><i class="ri-file-list-2-line"></i> Listas de Ingredientes</h1>
+                    <p class="view-subtitle">Crea listas de ingredientes personalizadas para cada cliente, ayudante o comprador</p>
+                </div>
+                <div class="view-header-right">
+                    <div class="search-wrap">
+                        <i class="ri-search-line"></i>
+                        <input type="text" id="inglists-search" placeholder="Buscar por persona o título...">
+                    </div>
+                    <button class="btn btn-primary" id="btn-new-inglist"><i class="ri-add-line"></i> Nueva Lista</button>
+                </div>
+            </div>
+
+            <div class="inv-stats-row">
+                <div class="inv-stat">
+                    <span class="inv-stat-num" id="inglists-total-count">0</span>
+                    <span class="inv-stat-label">Total Listas</span>
+                </div>
+                <div class="inv-stat">
+                    <span class="inv-stat-num" id="inglists-pending-count" style="color: var(--warning);">0</span>
+                    <span class="inv-stat-label">Con Pendientes</span>
+                </div>
+                <div class="inv-stat">
+                    <span class="inv-stat-num" id="inglists-items-count" style="color: var(--success);">0</span>
+                    <span class="inv-stat-label">Ingredientes Totales</span>
+                </div>
+            </div>
+
+            <div class="order-filters" id="inglists-filters" style="margin-bottom: 20px;">
+                <button class="filter-btn active" data-il-filter="all">Todas</button>
+                <button class="filter-btn" data-il-filter="pending">Pendientes</button>
+                <button class="filter-btn" data-il-filter="completed">Completadas</button>
+            </div>
+
+            <div class="inglists-grid" id="ingredient-lists-grid"></div>
+            <div class="empty-state" id="inglists-empty">
+                <i class="ri-file-list-2-line"></i>
+                <h3>Aún no tienes listas de ingredientes</h3>
+                <p>Crea una lista para asignarle ingredientes a una persona, importar desde tus recetas y enviarla por WhatsApp, PDF, PNG o JPG</p>
             </div>
         </section>
 
@@ -696,7 +781,7 @@
                 </div>
             </div>
 
-            <div class="glass-card">
+            <div class="glass-card table-card">
                 <h3><i class="ri-file-list-3-line"></i> Historial de Pedidos Entregados</h3>
                 <table class="data-table" id="fin-history-table">
                     <thead>
@@ -742,7 +827,17 @@
                             <p id="settings-user-email">Cargando...</p>
                         </div>
                     </div>
-                    <button class="btn btn-secondary btn-full" id="btn-logout" style="margin-top: 20px;">
+                    <div class="setting-item" style="margin-top: 16px;">
+                        <div class="setting-item-label">
+                            <strong>Modo Oscuro</strong>
+                            <span>Reduce el brillo y mejora la lectura nocturna.</span>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="toggle-settings-dark-mode">
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <button class="btn btn-secondary btn-full" id="btn-logout" style="margin-top: 16px;">
                         <i class="ri-logout-box-r-line"></i> Cerrar Sesión
                     </button>
                 </div>
@@ -812,13 +907,14 @@
                         </select>
                     </div>
 
-                    <div style="display: flex; gap: 10px; margin-top: 15px;">
-                        <button class="btn btn-ghost btn-full" id="btn-request-notification-permission">
+                    <div style="display: flex; gap: 10px; margin-top: 15px; flex-wrap: wrap;">
+                        <button class="btn btn-ghost btn-full" id="btn-request-notification-permission" style="flex: 1; min-width: 140px;">
                             <i class="ri-notification-line"></i> Solicitar Permiso
                         </button>
-                        <button class="btn btn-secondary btn-full" id="btn-test-notification">
+                        <button class="btn btn-secondary btn-full" id="btn-test-notification" style="flex: 1; min-width: 140px;">
                             <i class="ri-send-plane-line"></i> Probar Alerta
                         </button>
+                    </div>
                 </div>
 
                 <!-- Tarjeta: Control de Acceso (Usuarios Autorizados) -->
@@ -864,13 +960,13 @@
             <div class="ledger-col col-buy ing-cell">
                 <div class="buy-inputs-pair">
                     <div class="unit-input-group">
-                        <input type="number" class="inp inp-pres" step="0.01" min="0" placeholder="1000">
+                        <input type="number" class="inp inp-pres" inputmode="decimal" step="0.01" min="0" placeholder="1000">
                         <span class="unit-adornment">gr/ml</span>
                     </div>
                     <span class="buy-divider">·</span>
                     <div class="unit-input-group dollar-group">
                         <span class="dollar-adornment">$</span>
-                        <input type="number" class="inp inp-cost" step="0.01" min="0" placeholder="0.00">
+                        <input type="number" class="inp inp-cost" inputmode="decimal" step="0.01" min="0" placeholder="0.00">
                     </div>
                 </div>
                 <div class="unit-cost-caption">
@@ -882,7 +978,7 @@
             <!-- 3. Cantidad en Receta -->
             <div class="ledger-col col-qty ing-cell">
                 <div class="unit-input-group">
-                    <input type="number" class="inp inp-qty" step="0.01" min="0" placeholder="250">
+                    <input type="number" class="inp inp-qty" inputmode="decimal" step="0.01" min="0" placeholder="250">
                     <span class="unit-adornment">gr/ml</span>
                 </div>
             </div>
@@ -916,18 +1012,31 @@
     <div id="invoice-overlay" class="modal-overlay hidden">
         <div class="invoice-modal">
             <div class="invoice-toolbar no-print">
-                <div class="invoice-toolbar-left">
-                    <h3><i class="ri-file-list-3-line"></i> Vista Previa del Presupuesto</h3>
+                <div class="invoice-toolbar-top">
+                    <div class="invoice-toolbar-left">
+                        <h3><i class="ri-file-list-3-line"></i> Vista Previa del Presupuesto</h3>
+                    </div>
+                    <button id="btn-close-invoice" class="btn-close" aria-label="Cerrar presupuesto"><i class="ri-close-line"></i></button>
                 </div>
-                <div class="invoice-toolbar-right">
-                    <button id="btn-print-invoice" class="btn btn-primary"><i class="ri-printer-line"></i> Imprimir / PDF</button>
-                    <button id="btn-close-invoice" class="btn-close"><i class="ri-close-line"></i></button>
+                <div class="invoice-toolbar-actions">
+                    <div class="inv-export-group">
+                        <button type="button" id="btn-download-pdf" class="btn btn-primary btn-sm"><i class="ri-file-pdf-2-line"></i> PDF</button>
+                        <button type="button" id="btn-download-png" class="btn btn-secondary btn-sm"><i class="ri-image-line"></i> PNG</button>
+                        <button type="button" id="btn-download-jpg" class="btn btn-secondary btn-sm"><i class="ri-image-2-line"></i> JPG</button>
+                        <button type="button" id="btn-print-invoice" class="btn btn-ghost btn-sm" title="Imprimir"><i class="ri-printer-line"></i> Imprimir</button>
+                    </div>
+                    <div class="inv-save-group">
+                        <button type="button" id="btn-save-quote" class="btn btn-secondary btn-sm"><i class="ri-save-3-line"></i> Guardar</button>
+                        <button type="button" id="btn-save-new-quote" class="btn btn-success btn-sm"><i class="ri-file-add-line"></i> Guardar y Nuevo</button>
+                    </div>
                 </div>
             </div>
             <div class="invoice-page" id="invoice-page">
                 <div class="inv-header">
                     <div class="inv-brand">
-                        <div class="inv-brand-icon"><i class="ri-cake-3-fill"></i></div>
+                        <div class="inv-brand-icon">
+                            <img src="/logo-main.png" alt="Canelo Sweet" class="inv-brand-img">
+                        </div>
                         <div>
                             <h1 class="inv-brand-name" id="inv-business-name" contenteditable="true" title="Haz clic para personalizar el nombre de tu negocio">Canelo Sweet</h1>
                             <p class="inv-brand-sub">Presupuesto de Pastelería</p>
@@ -947,33 +1056,130 @@
                 <div class="inv-client-section no-print-edit">
                     <div class="inv-client-row">
                         <label for="inv-client-name"><i class="ri-user-line"></i> Cliente</label>
-                        <input type="text" id="inv-client-name" placeholder="Nombre del cliente...">
+                        <input type="text" id="inv-client-name" list="inv-clients-datalist" placeholder="Nombre del cliente..." autocomplete="off">
                     </div>
                     <div class="inv-client-row">
                         <label for="inv-client-phone"><i class="ri-phone-line"></i> Teléfono</label>
-                        <input type="text" id="inv-client-phone" placeholder="Opcional...">
+                        <input type="tel" id="inv-client-phone" placeholder="Opcional...">
+                    </div>
+                    <div class="inv-client-row inv-client-row-full">
+                        <label for="inv-valid-until"><i class="ri-calendar-check-line"></i> Fecha de entrega / Validez</label>
+                        <input type="text" id="inv-valid-until" placeholder="Ej: Válido por 7 días / Entrega sábado 15...">
                     </div>
                 </div>
                 <div class="inv-order-desc">
                     <h3><i class="ri-cake-2-line"></i> Descripción del Pedido</h3>
                     <div class="inv-desc-row">
-                        <label for="inv-desc">Descripción</label>
-                        <input type="text" id="inv-desc" placeholder="Ej: Torta de chocolate 3 pisos con decoración floral...">
+                        <label for="inv-desc">Detalle</label>
+                        <textarea id="inv-desc" rows="2" placeholder="Ej: Torta de chocolate 3 pisos con decoración floral..."></textarea>
                     </div>
                 </div>
+                <div class="inv-breakdown-toggle no-print">
+                    <label class="inv-checkbox-label">
+                        <input type="checkbox" id="inv-include-breakdown">
+                        <span>Incluir resumen de secciones (Ponqué / Relleno / Decoración) en el documento</span>
+                    </label>
+                </div>
+                <div class="inv-breakdown-box hidden" id="inv-breakdown-preview"></div>
                 <div class="inv-totals">
                     <div class="inv-totals-row inv-grand-total">
-                        <span>TOTAL</span>
+                        <span>TOTAL DEL PRESUPUESTO</span>
                         <span id="inv-total">$0.00</span>
                     </div>
                 </div>
                 <div class="inv-notes">
-                    <label for="inv-notes-input"><i class="ri-sticky-note-line"></i> Notas adicionales</label>
-                    <textarea id="inv-notes-input" rows="3" placeholder="Ej: Fecha de entrega, condiciones de pago, etc."></textarea>
+                    <label for="inv-notes-input"><i class="ri-sticky-note-line"></i> Notas y condiciones</label>
+                    <textarea id="inv-notes-input" rows="3" placeholder="Ej: Se requiere 50% de abono para confirmar el pedido, fecha de entrega, etc."></textarea>
                 </div>
                 <div class="inv-footer">
                     <p>Presupuesto generado con <strong>Canelo Sweet</strong> — Los precios pueden variar según disponibilidad de materiales.</p>
                 </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Datalist compartido de clientes -->
+    <datalist id="inv-clients-datalist"></datalist>
+
+    <!-- ═══════════════ MODAL: PRESUPUESTOS GUARDADOS ═══════════════ -->
+    <div id="quotes-modal-overlay" class="modal-overlay hidden">
+        <div class="modal-box modal-wide">
+            <div class="modal-head">
+                <h2><i class="ri-folder-history-line"></i> Presupuestos Guardados</h2>
+                <button id="btn-close-quotes-modal" class="btn-close" aria-label="Cerrar"><i class="ri-close-line"></i></button>
+            </div>
+            <div class="quotes-modal-tools">
+                <div class="search-wrap" style="flex: 1;">
+                    <i class="ri-search-line"></i>
+                    <input type="text" id="quotes-search" placeholder="Buscar por cliente, número o descripción..." style="width: 100%;">
+                </div>
+                <button type="button" id="btn-start-fresh-quote" class="btn btn-primary btn-sm">
+                    <i class="ri-add-line"></i> Nuevo Presupuesto
+                </button>
+            </div>
+            <ul id="saved-quotes-list" class="recipes-list">
+                <li class="recipes-empty">No hay presupuestos guardados aún.</li>
+            </ul>
+        </div>
+    </div>
+
+    <!-- ═══════════════ MODAL: CREAR / EDITAR LISTA DE INGREDIENTES ═══════════════ -->
+    <div id="inglist-modal-overlay" class="modal-overlay hidden">
+        <div class="modal-box modal-wide">
+            <div class="modal-head">
+                <h2 id="inglist-modal-title"><i class="ri-file-list-2-line"></i> Nueva Lista de Ingredientes</h2>
+                <button id="btn-close-inglist-modal" class="btn-close" aria-label="Cerrar"><i class="ri-close-line"></i></button>
+            </div>
+            <div class="modal-body inglist-modal-body">
+                <input type="hidden" id="il-edit-id">
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="il-person-name"><i class="ri-user-heart-line"></i> Para (Persona) *</label>
+                        <input type="text" id="il-person-name" list="inv-clients-datalist" placeholder="Ej: María Pérez, Ayudante Ana..." autocomplete="off">
+                    </div>
+                    <div class="form-group">
+                        <label for="il-person-contact"><i class="ri-phone-line"></i> Teléfono / Rol (Opcional)</label>
+                        <input type="text" id="il-person-contact" placeholder="Ej: 0414-1234567 o Comprador">
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group">
+                        <label for="il-title"><i class="ri-bookmark-line"></i> Título de la Lista</label>
+                        <input type="text" id="il-title" placeholder="Ej: Ingredientes Torta Cumpleaños">
+                    </div>
+                    <div class="form-group">
+                        <label for="il-date"><i class="ri-calendar-line"></i> Fecha Objetivo</label>
+                        <input type="date" id="il-date">
+                    </div>
+                </div>
+
+                <div class="il-import-bar">
+                    <span class="il-import-label"><i class="ri-download-2-line"></i> Importar rápido:</span>
+                    <div class="il-import-controls">
+                        <select id="il-import-recipe-select" class="period-select">
+                            <option value="">— Elegir receta guardada —</option>
+                        </select>
+                        <button type="button" id="btn-il-import-recipe" class="btn btn-secondary btn-sm"><i class="ri-book-open-line"></i> Importar Receta</button>
+                        <button type="button" id="btn-il-import-calc" class="btn btn-ghost btn-sm"><i class="ri-calculator-line"></i> Desde Calculadora</button>
+                    </div>
+                </div>
+
+                <div class="il-items-section">
+                    <div class="il-items-header">
+                        <label>Ingredientes de la Lista</label>
+                        <button type="button" id="btn-il-add-item" class="btn btn-secondary btn-sm"><i class="ri-add-line"></i> Agregar Ingrediente</button>
+                    </div>
+                    <div class="il-items-list" id="il-items-container"></div>
+                </div>
+
+                <div class="form-group">
+                    <label for="il-notes"><i class="ri-sticky-note-line"></i> Notas / Indicaciones</label>
+                    <textarea id="il-notes" rows="2" placeholder="Ej: Comprar mantequilla sin sal, revisar fecha de vencimiento..."></textarea>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button type="button" class="btn btn-secondary" id="btn-cancel-inglist">Cancelar</button>
+                <button type="button" class="btn btn-primary" id="btn-save-inglist"><i class="ri-save-3-line"></i> Guardar Lista</button>
             </div>
         </div>
     </div>

@@ -42,6 +42,8 @@ const INVOICE_COUNTER_KEY = 'sweetcalc_invoice_counter';
 const INVENTORY_KEY = 'sweetcalc_inventory';
 const CLIENTS_KEY = 'sweetcalc_clients';
 const ORDERS_KEY = 'sweetcalc_orders';
+const QUOTES_KEY = 'sweetcalc_quotes_v1';
+const INGREDIENT_LISTS_KEY = 'sweetcalc_ingredient_lists_v1';
 const WHITELIST_KEY = 'sweetcalc_whitelist';
 
 // Local storage whitelist fallback cache
@@ -83,6 +85,8 @@ let localRecipes = [];
 let localInventory = [];
 let localClients = [];
 let localOrders = [];
+let localQuotes = [];
+let localIngredientLists = [];
 
 let currentUser = null;
 let biometricCredentialId = localStorage.getItem('sweetcalc_biometric_cred_id') || null;
@@ -133,12 +137,28 @@ function getLocalOrders() {
         return Array.isArray(val) ? val : [];
     } catch { return []; }
 }
+function getLocalQuotes() {
+    try {
+        const val = JSON.parse(localStorage.getItem(QUOTES_KEY));
+        return Array.isArray(val) ? val : [];
+    } catch { return []; }
+}
+function getLocalIngredientLists() {
+    try {
+        const val = JSON.parse(localStorage.getItem(INGREDIENT_LISTS_KEY));
+        return Array.isArray(val) ? val : [];
+    } catch { return []; }
+}
 
 function loadLocalData() {
     localRecipes = getLocalRecipes();
     localInventory = getLocalInventory();
     localClients = getLocalClients();
     localOrders = getLocalOrders();
+    localQuotes = getLocalQuotes();
+    localIngredientLists = getLocalIngredientLists();
+    updateSavedQuotesBadge();
+    refreshClientsDatalist();
 }
 
 function stopFirestoreSync() {
@@ -260,6 +280,39 @@ function setupFirestoreSync() {
             refreshCurrentView();
         });
         firestoreUnsubscribes.push(unsubOrders);
+
+        // 5. Quotes sync
+        const unsubQuotes = db.collection("quotes").onSnapshot(snapshot => {
+            localQuotes = [];
+            snapshot.forEach(doc => {
+                localQuotes.push(doc.data());
+            });
+            localStorage.setItem(QUOTES_KEY, JSON.stringify(localQuotes));
+            updateSavedQuotesBadge();
+            if (!document.getElementById('quotes-modal-overlay')?.classList.contains('hidden')) {
+                renderSavedQuotesList();
+            }
+        }, error => {
+            console.warn("Sincronización de presupuestos en espera de permisos:", error.message);
+            localQuotes = getLocalQuotes();
+            updateSavedQuotesBadge();
+        });
+        firestoreUnsubscribes.push(unsubQuotes);
+
+        // 6. Ingredient Lists sync
+        const unsubIngLists = db.collection("ingredientLists").onSnapshot(snapshot => {
+            localIngredientLists = [];
+            snapshot.forEach(doc => {
+                localIngredientLists.push(doc.data());
+            });
+            localStorage.setItem(INGREDIENT_LISTS_KEY, JSON.stringify(localIngredientLists));
+            refreshCurrentView();
+        }, error => {
+            console.warn("Sincronización de listas de ingredientes en espera de permisos:", error.message);
+            localIngredientLists = getLocalIngredientLists();
+            refreshCurrentView();
+        });
+        firestoreUnsubscribes.push(unsubIngLists);
     } catch (err) {
         console.warn("Error configurando escuchas Firestore:", err);
     }
@@ -1155,10 +1208,14 @@ function initNavigation() {
 }
 
 function refreshModule(viewId) {
+    refreshClientsDatalist();
+    updateSavedQuotesBadge();
     switch (viewId) {
         case 'dashboard': refreshDashboard(); break;
+        case 'calculator': updateSavedQuotesBadge(); break;
         case 'inventory': refreshInventory(); break;
         case 'recipes': refreshRecipesCatalog(); break;
+        case 'ingredient-lists': refreshIngredientLists(); break;
         case 'clients': refreshClients(); break;
         case 'orders': refreshOrders(); break;
         case 'finances': refreshFinances(); break;
@@ -1167,27 +1224,65 @@ function refreshModule(viewId) {
 }
 
 /* ═══════════════════════════════════════════════════════════
-   THEME TOGGLE
+   THEME TOGGLE (DESKTOP + MOBILE + SETTINGS + STATUS BAR)
    ═══════════════════════════════════════════════════════════ */
+function applyTheme(theme, persist = true) {
+    const resolved = theme === 'dark' ? 'dark' : 'light';
+    document.documentElement.setAttribute('data-theme', resolved);
+    if (persist) localStorage.setItem('sweetcalc_theme', resolved);
+    updateThemeIcon(resolved);
+
+    // Sync mobile browser status bar color
+    const metaTheme = document.getElementById('meta-theme-color');
+    if (metaTheme) {
+        metaTheme.setAttribute('content', resolved === 'dark' ? '#090B14' : '#F7F8FC');
+    }
+
+    // Re-render dashboard chart so center label updates contrast immediately
+    if (document.getElementById('view-dashboard')?.classList.contains('active')) {
+        try { drawDonutChart(getSavedRecipes()); } catch (_) {}
+    }
+}
+
+function toggleTheme() {
+    const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+    applyTheme(currentTheme === 'light' ? 'dark' : 'light', true);
+}
+
 function initTheme() {
-    const themeBtn = document.getElementById('btn-theme-toggle');
-    themeBtn.addEventListener('click', () => {
-        const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
-        const newTheme = currentTheme === 'light' ? 'dark' : 'light';
-        document.documentElement.setAttribute('data-theme', newTheme);
-        localStorage.setItem('sweetcalc_theme', newTheme);
-        updateThemeIcon(newTheme);
+    document.getElementById('btn-theme-toggle')?.addEventListener('click', toggleTheme);
+    document.getElementById('btn-mobile-top-theme')?.addEventListener('click', toggleTheme);
+    document.getElementById('btn-mobile-theme-toggle')?.addEventListener('click', () => {
+        toggleTheme();
+        document.getElementById('mob-more-menu')?.classList.add('hidden');
+    });
+    document.getElementById('toggle-settings-dark-mode')?.addEventListener('change', (e) => {
+        applyTheme(e.target.checked ? 'dark' : 'light', true);
     });
 
-    const savedTheme = localStorage.getItem('sweetcalc_theme') || 'light';
-    document.documentElement.setAttribute('data-theme', savedTheme);
-    updateThemeIcon(savedTheme);
+    const savedTheme = localStorage.getItem('sweetcalc_theme');
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(savedTheme || (prefersDark ? 'dark' : 'light'), false);
 }
 
 function updateThemeIcon(theme) {
+    const isDark = theme === 'dark';
+    const iconClass = isDark ? 'ri-sun-line' : 'ri-moon-line';
+
     const icon = document.getElementById('theme-icon');
-    if (!icon) return;
-    icon.className = theme === 'dark' ? 'ri-moon-line' : 'ri-sun-line';
+    if (icon) icon.className = iconClass;
+
+    const mobTopIcon = document.getElementById('mobile-top-theme-icon');
+    if (mobTopIcon) mobTopIcon.className = iconClass;
+
+    const mobMenuIcon = document.getElementById('mobile-theme-icon');
+    if (mobMenuIcon) mobMenuIcon.className = iconClass;
+
+    const mobMenuLabel = document.getElementById('mobile-theme-label');
+    if (mobMenuLabel) mobMenuLabel.textContent = isDark ? 'Modo Claro' : 'Modo Oscuro';
+
+    const settingsToggle = document.getElementById('toggle-settings-dark-mode');
+    if (settingsToggle) settingsToggle.checked = isDark;
 }
 
 /* ═══════════════════════════════════════════════════════════
@@ -1569,12 +1664,33 @@ function initCalculator() {
         if (e.target === e.currentTarget) closeModal();
     });
 
-    // Invoice
+    // Invoice & Saved Quotes
     document.getElementById('btn-invoice').addEventListener('click', openInvoice);
     document.getElementById('btn-close-invoice').addEventListener('click', closeInvoice);
     document.getElementById('btn-print-invoice').addEventListener('click', () => window.print());
+    document.getElementById('btn-download-pdf')?.addEventListener('click', () => exportQuoteDocument('pdf'));
+    document.getElementById('btn-download-png')?.addEventListener('click', () => exportQuoteDocument('png'));
+    document.getElementById('btn-download-jpg')?.addEventListener('click', () => exportQuoteDocument('jpg'));
+    document.getElementById('btn-save-quote')?.addEventListener('click', () => saveCurrentQuote({ startNew: false }));
+    document.getElementById('btn-save-new-quote')?.addEventListener('click', () => saveCurrentQuote({ startNew: true }));
+    document.getElementById('inv-include-breakdown')?.addEventListener('change', renderInvoiceBreakdownPreview);
+    document.getElementById('inv-client-name')?.addEventListener('input', autofillQuoteClientPhone);
     document.getElementById('invoice-overlay').addEventListener('click', (e) => {
         if (e.target === e.currentTarget) closeInvoice();
+    });
+
+    // Saved Quotes Modal
+    document.getElementById('btn-open-saved-quotes')?.addEventListener('click', openSavedQuotesModal);
+    document.getElementById('btn-saved-quotes-panel')?.addEventListener('click', openSavedQuotesModal);
+    document.getElementById('btn-close-quotes-modal')?.addEventListener('click', closeSavedQuotesModal);
+    document.getElementById('quotes-modal-overlay')?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) closeSavedQuotesModal();
+    });
+    document.getElementById('quotes-search')?.addEventListener('input', debounce(renderSavedQuotesList, 160));
+    document.getElementById('btn-start-fresh-quote')?.addEventListener('click', () => {
+        closeSavedQuotesModal();
+        resetCalculatorForNewQuote(false);
+        showToast('✨ Calculadora lista para un nuevo presupuesto', 'success');
     });
 
     // Quick pastry chips
@@ -2086,7 +2202,117 @@ function loadDraft() {
 function openModal() { renderSavedRecipes(); document.getElementById('modal-overlay').classList.remove('hidden'); }
 function closeModal() { document.getElementById('modal-overlay').classList.add('hidden'); }
 
-// Invoice
+// ═══════════════════════════════════════════════════════════
+// QUOTES / PRESUPUESTOS (FIXED PDF + PNG/JPG + SAVE & NEW)
+// ═══════════════════════════════════════════════════════════
+let currentQuoteContext = {
+    id: null,
+    mode: 'quote',
+    number: null,
+    breakdown: null,
+    recipeSnapshot: null
+};
+
+function getSavedQuotes() {
+    return localQuotes;
+}
+
+function updateSavedQuotesBadge() {
+    const badge = document.getElementById('saved-quotes-count');
+    if (badge) badge.textContent = String(localQuotes.length || 0);
+}
+
+function refreshClientsDatalist() {
+    const dl = document.getElementById('inv-clients-datalist');
+    if (!dl) return;
+    const clients = getClients();
+    dl.innerHTML = clients.map(c => `<option value="${escapeHtml(c.name)}">${escapeHtml(c.phone || '')}</option>`).join('');
+}
+
+function autofillQuoteClientPhone() {
+    const nameInput = document.getElementById('inv-client-name');
+    const phoneInput = document.getElementById('inv-client-phone');
+    if (!nameInput || !phoneInput) return;
+    const typed = nameInput.value.trim().toLowerCase();
+    if (!typed) return;
+    const match = getClients().find(c => (c.name || '').toLowerCase() === typed);
+    if (match && match.phone && !phoneInput.value.trim()) {
+        phoneInput.value = match.phone;
+    }
+}
+
+function captureCurrentCalculatorSnapshot() {
+    const sections = {};
+    ['ponque', 'relleno', 'decoracion'].forEach(sec => {
+        sections[sec] = [];
+        document.querySelectorAll(`#tbody-${sec} .ingredient-card`).forEach(row => {
+            const nameVal = row.querySelector('.inp-name')?.value || '';
+            const presVal = row.querySelector('.inp-pres')?.value || '';
+            const costVal = row.querySelector('.inp-cost')?.value || '';
+            const qtyVal = row.querySelector('.inp-qty')?.value || '';
+            if (!nameVal && !costVal && !qtyVal) return;
+            sections[sec].push({
+                name: nameVal,
+                type: row.querySelector('.inp-type')?.value || 'formula',
+                pres: presVal,
+                cost: costVal,
+                qty: qtyVal
+            });
+        });
+    });
+
+    const parseMoney = (id) => {
+        const el = document.getElementById(id);
+        return el ? (parseFloat(el.textContent.replace(/[^0-9.-]/g, '')) || 0) : 0;
+    };
+
+    const toggles = {
+        relleno: document.getElementById('toggle-relleno')?.checked ?? true,
+        decoracion: document.getElementById('toggle-decoracion')?.checked ?? true
+    };
+
+    return {
+        name: document.getElementById('recipe-name')?.value.trim() || '',
+        margin: document.getElementById('profit-margin')?.value || '30',
+        roundedCost: document.getElementById('rounded-cost')?.value || '0.00',
+        toggles,
+        sections,
+        breakdown: {
+            ponque: parseMoney('sum-ponque'),
+            relleno: toggles.relleno ? parseMoney('sum-relleno') : 0,
+            decoracion: toggles.decoracion ? parseMoney('sum-decoracion') : 0,
+            materialsTotal: parseMoney('grand-total')
+        }
+    };
+}
+
+function renderInvoiceBreakdownPreview() {
+    const checkbox = document.getElementById('inv-include-breakdown');
+    const box = document.getElementById('inv-breakdown-preview');
+    if (!checkbox || !box) return;
+    const bd = currentQuoteContext.breakdown;
+    if (!checkbox.checked || !bd) {
+        box.classList.add('hidden');
+        box.innerHTML = '';
+        return;
+    }
+    const rows = [];
+    if (bd.ponque > 0) rows.push({ label: 'Ponqué / Bizcocho', value: bd.ponque });
+    if (bd.relleno > 0) rows.push({ label: 'Relleno', value: bd.relleno });
+    if (bd.decoracion > 0) rows.push({ label: 'Decoración y Empaque', value: bd.decoracion });
+    if (rows.length === 0) {
+        box.classList.add('hidden');
+        return;
+    }
+    box.innerHTML = rows.map(r => `
+        <div class="inv-breakdown-line">
+            <span>${escapeHtml(r.label)}</span>
+            <strong class="data-mono">${formatCurrency(r.value)}</strong>
+        </div>
+    `).join('');
+    box.classList.remove('hidden');
+}
+
 function getNextInvoiceNumber() {
     let count = parseInt(localStorage.getItem(INVOICE_COUNTER_KEY)) || 0;
     count++; localStorage.setItem(INVOICE_COUNTER_KEY, count);
@@ -2101,7 +2327,19 @@ function getFinalPrice() {
 
 function openInvoice() {
     const finalPrice = getFinalPrice();
-    if (finalPrice <= 0) { showToast('⚠️ El precio de venta es $0.', 'warning'); return; }
+    if (finalPrice <= 0) { showToast('⚠️ El precio de venta es $0. Agrega ingredientes primero.', 'warning'); return; }
+
+    refreshClientsDatalist();
+    const snap = captureCurrentCalculatorSnapshot();
+    const quoteNumber = getNextInvoiceNumber();
+
+    currentQuoteContext = {
+        id: null,
+        mode: 'quote',
+        number: quoteNumber,
+        breakdown: snap.breakdown,
+        recipeSnapshot: snap
+    };
 
     const toolbarTitle = document.querySelector('.invoice-toolbar-left h3');
     if (toolbarTitle) toolbarTitle.innerHTML = `<i class="ri-file-list-3-line"></i> Vista Previa del Presupuesto`;
@@ -2112,30 +2350,535 @@ function openInvoice() {
     const metaLabel = document.querySelector('.inv-meta-row:first-child .inv-meta-label');
     if (metaLabel) metaLabel.textContent = 'Presupuesto N°';
 
-    document.getElementById('inv-number').textContent = getNextInvoiceNumber();
+    document.getElementById('inv-number').textContent = quoteNumber;
     document.getElementById('inv-date').textContent = new Date().toLocaleDateString('es-VE', { day: '2-digit', month: 'long', year: 'numeric' });
-    
-    const recipeName = document.getElementById('recipe-name').value.trim();
-    const descInput = document.getElementById('inv-desc');
-    if (descInput) descInput.value = recipeName || '';
+    document.getElementById('inv-desc').value = snap.name || '';
+    document.getElementById('inv-total').textContent = formatCurrency(finalPrice);
+    document.getElementById('inv-client-name').value = '';
+    document.getElementById('inv-client-phone').value = '';
+    const validInput = document.getElementById('inv-valid-until');
+    if (validInput) validInput.value = 'Válido por 7 días';
+    document.getElementById('inv-notes-input').value = '';
 
-    document.getElementById('inv-total').textContent = `$${finalPrice.toFixed(2)}`;
+    const breakdownToggle = document.getElementById('inv-include-breakdown');
+    if (breakdownToggle) {
+        breakdownToggle.checked = false;
+        breakdownToggle.closest('.inv-breakdown-toggle')?.classList.remove('hidden');
+    }
+    renderInvoiceBreakdownPreview();
 
-    const nameInput = document.getElementById('inv-client-name');
-    if (nameInput) nameInput.value = '';
-    const phoneInput = document.getElementById('inv-client-phone');
-    if (phoneInput) phoneInput.value = '';
-    const notesInput = document.getElementById('inv-notes-input');
-    if (notesInput) notesInput.value = '';
+    document.getElementById('btn-save-quote')?.classList.remove('hidden');
+    document.getElementById('btn-save-new-quote')?.classList.remove('hidden');
 
     document.getElementById('invoice-overlay').classList.remove('hidden');
 }
 
 function closeInvoice() { document.getElementById('invoice-overlay').classList.add('hidden'); }
 
+function resetCalculatorForNewQuote(showConfirm = false) {
+    if (showConfirm && !confirm('¿Limpiar la calculadora para empezar un nuevo presupuesto?')) return;
+    localStorage.removeItem(DRAFT_KEY);
+    const nameEl = document.getElementById('recipe-name');
+    if (nameEl) nameEl.value = '';
+    ['ponque', 'relleno', 'decoracion'].forEach(sec => {
+        const tbody = document.getElementById(`tbody-${sec}`);
+        if (tbody) tbody.innerHTML = '';
+    });
+    const tRelleno = document.getElementById('toggle-relleno');
+    const tDeco = document.getElementById('toggle-decoracion');
+    if (tRelleno) tRelleno.checked = true;
+    if (tDeco) tDeco.checked = true;
+    toggleSection('relleno', true);
+    toggleSection('decoracion', true);
+    const marginEl = document.getElementById('profit-margin');
+    if (marginEl) marginEl.value = 30;
+    syncMarginButtons(30);
+    const roundedEl = document.getElementById('rounded-cost');
+    if (roundedEl) roundedEl.value = '0.00';
+    addRow('ponque');
+    recalcAll();
+    currentQuoteContext = { id: null, mode: 'quote', number: null, breakdown: null, recipeSnapshot: null };
+}
+
+function saveCurrentQuote({ startNew = false } = {}) {
+    const businessName = (document.getElementById('inv-business-name')?.textContent || 'Canelo Sweet').trim();
+    const number = (document.getElementById('inv-number')?.textContent || getNextInvoiceNumber()).trim();
+    const dateText = (document.getElementById('inv-date')?.textContent || getToday()).trim();
+    const clientName = (document.getElementById('inv-client-name')?.value || '').trim() || 'Cliente General';
+    const clientPhone = (document.getElementById('inv-client-phone')?.value || '').trim();
+    const validUntil = (document.getElementById('inv-valid-until')?.value || '').trim();
+    const description = (document.getElementById('inv-desc')?.value || '').trim() || 'Pedido de Pastelería';
+    const notes = (document.getElementById('inv-notes-input')?.value || '').trim();
+    const totalText = (document.getElementById('inv-total')?.textContent || '$0.00').trim();
+    const totalNumber = parseFloat(totalText.replace(/[^0-9.-]/g, '')) || 0;
+    const includeBreakdown = !!document.getElementById('inv-include-breakdown')?.checked;
+
+    const quoteId = currentQuoteContext.id || generateId();
+    const quoteData = {
+        id: quoteId,
+        number,
+        dateText,
+        createdAt: new Date().toISOString(),
+        businessName,
+        clientName,
+        clientPhone,
+        validUntil,
+        description,
+        notes,
+        total: totalNumber,
+        includeBreakdown,
+        breakdown: currentQuoteContext.breakdown || null,
+        recipeSnapshot: currentQuoteContext.recipeSnapshot || captureCurrentCalculatorSnapshot()
+    };
+
+    currentQuoteContext.id = quoteId;
+
+    const persistLocal = () => {
+        const list = getLocalQuotes();
+        const idx = list.findIndex(q => q.id === quoteId);
+        if (idx >= 0) list[idx] = quoteData;
+        else list.unshift(quoteData);
+        localStorage.setItem(QUOTES_KEY, JSON.stringify(list));
+        localQuotes = list;
+        updateSavedQuotesBadge();
+    };
+
+    const finishFlow = (msg) => {
+        if (startNew) {
+            closeInvoice();
+            resetCalculatorForNewQuote(false);
+            showToast(`✅ Presupuesto #${number} guardado. ¡Listo para empezar uno nuevo!`, 'success');
+        } else {
+            showToast(msg, 'success');
+        }
+    };
+
+    persistLocal();
+    finishFlow(useFirebase && currentUser ? `✅ Presupuesto #${number} guardado` : `✅ Presupuesto #${number} guardado localmente`);
+
+    if (useFirebase && currentUser) {
+        if (!ensureFirebaseAuth()) return;
+        db.collection("quotes").doc(quoteId).set(quoteData)
+            .catch(err => {
+                console.error("Error guardando presupuesto en Firestore:", err);
+                showToast(`⚠️ Guardado localmente (sin sincronización nube)`, 'warning');
+            });
+    }
+}
+
+function openSavedQuotesModal() {
+    renderSavedQuotesList();
+    document.getElementById('quotes-modal-overlay')?.classList.remove('hidden');
+}
+
+function closeSavedQuotesModal() {
+    document.getElementById('quotes-modal-overlay')?.classList.add('hidden');
+}
+
+function renderSavedQuotesList() {
+    const listEl = document.getElementById('saved-quotes-list');
+    if (!listEl) return;
+    const term = (document.getElementById('quotes-search')?.value || '').trim().toLowerCase();
+    const quotes = [...getSavedQuotes()].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0));
+    const filtered = term
+        ? quotes.filter(q =>
+            (q.clientName || '').toLowerCase().includes(term) ||
+            (q.description || '').toLowerCase().includes(term) ||
+            (q.number || '').toLowerCase().includes(term))
+        : quotes;
+
+    if (filtered.length === 0) {
+        listEl.innerHTML = `<li class="recipes-empty">${term ? 'No se encontraron presupuestos con esa búsqueda.' : 'No hay presupuestos guardados aún. Genera un presupuesto y pulsa «Guardar».'}</li>`;
+        return;
+    }
+
+    listEl.innerHTML = filtered.map(q => `
+        <li class="quote-card">
+            <div class="quote-card-info">
+                <div class="quote-card-top">
+                    <span class="quote-num-badge">#${escapeHtml(q.number || '0000')}</span>
+                    <h3>${escapeHtml(q.clientName || 'Cliente General')}</h3>
+                </div>
+                <div class="quote-card-desc">${escapeHtml(q.description || 'Sin descripción')}</div>
+                <div class="quote-card-meta">
+                    <span><i class="ri-calendar-line"></i> ${escapeHtml(q.dateText || '')}</span>
+                    ${q.clientPhone ? `<span><i class="ri-phone-line"></i> ${escapeHtml(q.clientPhone)}</span>` : ''}
+                </div>
+            </div>
+            <div class="quote-card-right">
+                <span class="quote-card-price">${formatCurrency(q.total)}</span>
+                <div class="quote-card-actions">
+                    <button type="button" class="btn btn-primary btn-sm" data-quote-open="${escapeHtml(q.id)}" title="Abrir y descargar PDF/PNG/JPG"><i class="ri-file-list-3-line"></i> Ver / Exportar</button>
+                    ${q.recipeSnapshot ? `<button type="button" class="btn btn-secondary btn-sm" data-quote-load="${escapeHtml(q.id)}" title="Cargar costos en calculadora"><i class="ri-calculator-line"></i> Editar Costos</button>` : ''}
+                    <button type="button" class="btn-card-del" data-quote-del="${escapeHtml(q.id)}" title="Eliminar presupuesto"><i class="ri-delete-bin-6-line"></i></button>
+                </div>
+            </div>
+        </li>
+    `).join('');
+
+    listEl.querySelectorAll('[data-quote-open]').forEach(btn => {
+        btn.addEventListener('click', () => openSavedQuotePreview(btn.dataset.quoteOpen));
+    });
+    listEl.querySelectorAll('[data-quote-load]').forEach(btn => {
+        btn.addEventListener('click', () => loadQuoteIntoCalculator(btn.dataset.quoteLoad));
+    });
+    listEl.querySelectorAll('[data-quote-del]').forEach(btn => {
+        btn.addEventListener('click', () => deleteSavedQuote(btn.dataset.quoteDel));
+    });
+}
+
+function openSavedQuotePreview(id) {
+    const q = getSavedQuotes().find(item => item.id === id);
+    if (!q) return;
+    closeSavedQuotesModal();
+    refreshClientsDatalist();
+
+    currentQuoteContext = {
+        id: q.id,
+        mode: 'quote',
+        number: q.number,
+        breakdown: q.breakdown || null,
+        recipeSnapshot: q.recipeSnapshot || null
+    };
+
+    const toolbarTitle = document.querySelector('.invoice-toolbar-left h3');
+    if (toolbarTitle) toolbarTitle.innerHTML = `<i class="ri-file-list-3-line"></i> Presupuesto #${escapeHtml(q.number || '')}`;
+    const brandSub = document.querySelector('.inv-brand-sub');
+    if (brandSub) brandSub.textContent = 'Presupuesto de Pastelería';
+    const metaLabel = document.querySelector('.inv-meta-row:first-child .inv-meta-label');
+    if (metaLabel) metaLabel.textContent = 'Presupuesto N°';
+
+    if (q.businessName) document.getElementById('inv-business-name').textContent = q.businessName;
+    document.getElementById('inv-number').textContent = q.number || '—';
+    document.getElementById('inv-date').textContent = q.dateText || getToday();
+    document.getElementById('inv-client-name').value = q.clientName || '';
+    document.getElementById('inv-client-phone').value = q.clientPhone || '';
+    const validInput = document.getElementById('inv-valid-until');
+    if (validInput) validInput.value = q.validUntil || '';
+    document.getElementById('inv-desc').value = q.description || '';
+    document.getElementById('inv-total').textContent = formatCurrency(q.total);
+    document.getElementById('inv-notes-input').value = q.notes || '';
+
+    const breakdownToggle = document.getElementById('inv-include-breakdown');
+    if (breakdownToggle) {
+        breakdownToggle.checked = !!q.includeBreakdown;
+        breakdownToggle.closest('.inv-breakdown-toggle')?.classList.toggle('hidden', !q.breakdown);
+    }
+    renderInvoiceBreakdownPreview();
+
+    document.getElementById('btn-save-quote')?.classList.remove('hidden');
+    document.getElementById('btn-save-new-quote')?.classList.remove('hidden');
+
+    document.getElementById('invoice-overlay').classList.remove('hidden');
+}
+
+function loadQuoteIntoCalculator(id) {
+    const q = getSavedQuotes().find(item => item.id === id);
+    if (!q || !q.recipeSnapshot) return;
+    closeSavedQuotesModal();
+    loadRecipe({
+        name: q.recipeSnapshot.name || q.description || '',
+        margin: q.recipeSnapshot.margin || 30,
+        roundedCost: q.recipeSnapshot.roundedCost,
+        toggles: q.recipeSnapshot.toggles,
+        sections: q.recipeSnapshot.sections || {}
+    });
+    currentQuoteContext.id = q.id;
+    currentQuoteContext.number = q.number;
+    navigateTo('calculator');
+    showToast(`📂 Costos del presupuesto #${q.number} cargados`, 'success');
+}
+
+function deleteSavedQuote(id) {
+    if (!confirm('¿Eliminar este presupuesto guardado?')) return;
+    const removeLocal = () => {
+        const next = getLocalQuotes().filter(q => q.id !== id);
+        localStorage.setItem(QUOTES_KEY, JSON.stringify(next));
+        localQuotes = next;
+        updateSavedQuotesBadge();
+        renderSavedQuotesList();
+    };
+    if (useFirebase && currentUser) {
+        if (!ensureFirebaseAuth()) return;
+        db.collection("quotes").doc(id).delete()
+            .then(() => {
+                removeLocal();
+                showToast('🗑️ Presupuesto eliminado', 'success');
+            })
+            .catch(err => {
+                console.error("Error eliminando presupuesto:", err);
+                removeLocal();
+                showToast('🗑️ Presupuesto eliminado localmente', 'warning');
+            });
+    } else {
+        removeLocal();
+        showToast('🗑️ Presupuesto eliminado', 'success');
+    }
+}
+
+// ── Shared High-DPI Export Engine (PDF / PNG / JPG) ──
+function triggerBlobDownload(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    setTimeout(() => {
+        document.body.removeChild(link);
+        URL.revokeObjectURL(url);
+    }, 400);
+}
+
+function sanitizeFileSlug(text) {
+    return String(text || 'CaneloSweet')
+        .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+        .replace(/[^a-zA-Z0-9-_]+/g, '-')
+        .replace(/^-+|-+$/g, '')
+        .slice(0, 40) || 'CaneloSweet';
+}
+
+async function renderMarkupToExport(htmlMarkup, fileBaseName, format = 'pdf') {
+    const host = document.createElement('div');
+    host.setAttribute('aria-hidden', 'true');
+    host.style.cssText = 'position:fixed;left:-12000px;top:0;width:800px;background:#ffffff;color:#1E2438;z-index:-1;pointer-events:none;font-family:Inter,-apple-system,BlinkMacSystemFont,sans-serif;';
+    host.innerHTML = htmlMarkup;
+    document.body.appendChild(host);
+
+    try {
+        if (document.fonts && document.fonts.ready) {
+            await document.fonts.ready;
+        }
+        const imgs = Array.from(host.querySelectorAll('img'));
+        await Promise.all(imgs.map(img => img.complete ? Promise.resolve() : new Promise(res => {
+            img.onload = res;
+            img.onerror = res;
+        })));
+
+        const [{ default: html2canvas }] = await Promise.all([import('html2canvas')]);
+        const target = host.firstElementChild || host;
+        const canvas = await html2canvas(target, {
+            scale: 2.5,
+            useCORS: true,
+            allowTaint: true,
+            backgroundColor: '#ffffff',
+            width: target.scrollWidth,
+            height: target.scrollHeight,
+            windowWidth: 800
+        });
+
+        if (format === 'png') {
+            await new Promise((resolve, reject) => {
+                canvas.toBlob(blob => {
+                    if (!blob) return reject(new Error('No se pudo generar el PNG'));
+                    triggerBlobDownload(blob, `${fileBaseName}.png`);
+                    resolve();
+                }, 'image/png');
+            });
+            return;
+        }
+
+        if (format === 'jpg') {
+            const jpgCanvas = document.createElement('canvas');
+            jpgCanvas.width = canvas.width;
+            jpgCanvas.height = canvas.height;
+            const ctx = jpgCanvas.getContext('2d');
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, jpgCanvas.width, jpgCanvas.height);
+            ctx.drawImage(canvas, 0, 0);
+            await new Promise((resolve, reject) => {
+                jpgCanvas.toBlob(blob => {
+                    if (!blob) return reject(new Error('No se pudo generar el JPG'));
+                    triggerBlobDownload(blob, `${fileBaseName}.jpg`);
+                    resolve();
+                }, 'image/jpeg', 0.95);
+            });
+            return;
+        }
+
+        // PDF (Crisp A4 Portrait with clean margins & automatic multi-page slicing)
+        const { jsPDF } = await import('jspdf');
+        const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4', compress: true });
+        const pageWidth = pdf.internal.pageSize.getWidth();
+        const pageHeight = pdf.internal.pageSize.getHeight();
+        const margin = 10;
+        const usableWidth = pageWidth - margin * 2;
+        const usableHeight = pageHeight - margin * 2;
+        const totalImgHeightMm = (canvas.height * usableWidth) / canvas.width;
+
+        if (totalImgHeightMm <= usableHeight) {
+            const imgData = canvas.toDataURL('image/png');
+            pdf.addImage(imgData, 'PNG', margin, margin, usableWidth, totalImgHeightMm, undefined, 'FAST');
+        } else {
+            const pxPerMm = canvas.width / usableWidth;
+            const pageSliceHeightPx = Math.floor(usableHeight * pxPerMm);
+            let offsetY = 0;
+            let pageIndex = 0;
+            while (offsetY < canvas.height) {
+                const sliceHeight = Math.min(pageSliceHeightPx, canvas.height - offsetY);
+                const sliceCanvas = document.createElement('canvas');
+                sliceCanvas.width = canvas.width;
+                sliceCanvas.height = sliceHeight;
+                const sCtx = sliceCanvas.getContext('2d');
+                sCtx.fillStyle = '#ffffff';
+                sCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+                sCtx.drawImage(canvas, 0, offsetY, canvas.width, sliceHeight, 0, 0, canvas.width, sliceHeight);
+                if (pageIndex > 0) pdf.addPage();
+                const sliceHeightMm = (sliceHeight * usableWidth) / canvas.width;
+                pdf.addImage(sliceCanvas.toDataURL('image/png'), 'PNG', margin, margin, usableWidth, sliceHeightMm, undefined, 'FAST');
+                offsetY += sliceHeight;
+                pageIndex++;
+            }
+        }
+        pdf.save(`${fileBaseName}.pdf`);
+    } finally {
+        document.body.removeChild(host);
+    }
+}
+
+async function exportQuoteDocument(format = 'pdf') {
+    const btnMap = {
+        pdf: document.getElementById('btn-download-pdf'),
+        png: document.getElementById('btn-download-png'),
+        jpg: document.getElementById('btn-download-jpg')
+    };
+    const activeBtn = btnMap[format];
+    const origHtml = activeBtn ? activeBtn.innerHTML : '';
+
+    try {
+        if (activeBtn) {
+            activeBtn.disabled = true;
+            activeBtn.innerHTML = `<i class="ri-loader-4-line"></i> Generando...`;
+        }
+
+        const businessName = (document.getElementById('inv-business-name')?.textContent || 'Canelo Sweet').trim();
+        const brandSub = (document.querySelector('.inv-brand-sub')?.textContent || 'Presupuesto de Pastelería').trim();
+        const metaLabel = (document.querySelector('.inv-meta-row:first-child .inv-meta-label')?.textContent || 'Presupuesto N°').trim();
+        const quoteNumber = (document.getElementById('inv-number')?.textContent || '0001').trim();
+        const quoteDate = (document.getElementById('inv-date')?.textContent || getToday()).trim();
+        const clientName = (document.getElementById('inv-client-name')?.value || '').trim() || 'Cliente';
+        const clientPhone = (document.getElementById('inv-client-phone')?.value || '').trim();
+        const validUntil = (document.getElementById('inv-valid-until')?.value || '').trim();
+        const description = (document.getElementById('inv-desc')?.value || '').trim() || 'Elaboración de pedido artesanal de pastelería.';
+        const notes = (document.getElementById('inv-notes-input')?.value || '').trim();
+        const totalStr = (document.getElementById('inv-total')?.textContent || '$0.00').trim();
+        const includeBreakdown = !!document.getElementById('inv-include-breakdown')?.checked && currentQuoteContext.breakdown;
+
+        let breakdownHtml = '';
+        if (includeBreakdown) {
+            const bd = currentQuoteContext.breakdown;
+            const rows = [];
+            if (bd.ponque > 0) rows.push(['Ponqué / Bizcocho', formatCurrency(bd.ponque)]);
+            if (bd.relleno > 0) rows.push(['Relleno', formatCurrency(bd.relleno)]);
+            if (bd.decoracion > 0) rows.push(['Decoración y Empaque', formatCurrency(bd.decoracion)]);
+            if (rows.length > 0) {
+                breakdownHtml = `
+                    <div style="margin-bottom:24px;border:1px solid #E5E8F4;border-radius:14px;overflow:hidden;">
+                        <div style="background:#F7F8FC;padding:10px 18px;font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#5B6380;border-bottom:1px solid #E5E8F4;">
+                            Resumen de Secciones
+                        </div>
+                        <div style="padding:12px 18px;">
+                            ${rows.map(([lbl, val], idx) => `
+                                <div style="display:flex;justify-content:space-between;align-items:center;padding:8px 0;${idx < rows.length - 1 ? 'border-bottom:1px dashed #E5E8F4;' : ''}font-size:14px;color:#2B2D42;">
+                                    <span>${escapeHtml(lbl)}</span>
+                                    <strong style="font-family:Outfit,sans-serif;color:#4E54A6;">${escapeHtml(val)}</strong>
+                                </div>
+                            `).join('')}
+                        </div>
+                    </div>
+                `;
+            }
+        }
+
+        const markup = `
+            <div style="width:800px;background:#ffffff;color:#1E2438;padding:44px 48px;box-sizing:border-box;font-family:Inter,-apple-system,sans-serif;">
+                <div style="height:6px;border-radius:6px;background:linear-gradient(90deg,#696FC7,#D98897,#F5D3C4);margin-bottom:28px;"></div>
+
+                <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:24px;padding-bottom:24px;border-bottom:2px solid #E8EAF6;margin-bottom:26px;">
+                    <div style="display:flex;align-items:center;gap:16px;">
+                        <img src="/logo-main.png" alt="Logo" style="width:60px;height:60px;border-radius:16px;object-fit:cover;border:2px solid #E8EAF6;">
+                        <div>
+                            <div style="font-family:Outfit,sans-serif;font-size:28px;font-weight:800;color:#4E54A6;line-height:1.1;">${escapeHtml(businessName)}</div>
+                            <div style="font-size:13px;font-weight:600;color:#6C768F;margin-top:4px;">${escapeHtml(brandSub)}</div>
+                        </div>
+                    </div>
+                    <div style="text-align:right;">
+                        <div style="display:inline-block;background:#F0F1FA;border:1px solid #D9DCF5;color:#4E54A6;font-family:Outfit,sans-serif;font-weight:800;font-size:14px;padding:6px 14px;border-radius:999px;margin-bottom:8px;">
+                            ${escapeHtml(metaLabel)} ${escapeHtml(quoteNumber)}
+                        </div>
+                        <div style="font-size:13px;color:#5B6380;"><strong>Fecha:</strong> ${escapeHtml(quoteDate)}</div>
+                        ${validUntil ? `<div style="font-size:12.5px;color:#5B6380;margin-top:3px;"><strong>Validez / Entrega:</strong> ${escapeHtml(validUntil)}</div>` : ''}
+                    </div>
+                </div>
+
+                <div style="background:#F8F9FD;border:1px solid #E5E8F4;border-radius:14px;padding:18px 22px;margin-bottom:24px;display:flex;justify-content:space-between;gap:20px;">
+                    <div style="flex:1;">
+                        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#6C768F;margin-bottom:4px;">Preparado para</div>
+                        <div style="font-family:Outfit,sans-serif;font-size:19px;font-weight:700;color:#1E2438;">${escapeHtml(clientName)}</div>
+                    </div>
+                    ${clientPhone ? `
+                        <div style="text-align:right;">
+                            <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#6C768F;margin-bottom:4px;">Teléfono / Contacto</div>
+                            <div style="font-size:15px;font-weight:600;color:#2B2D42;">${escapeHtml(clientPhone)}</div>
+                        </div>
+                    ` : ''}
+                </div>
+
+                <div style="margin-bottom:24px;">
+                    <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#4E54A6;margin-bottom:10px;">
+                        Descripción del Pedido
+                    </div>
+                    <div style="background:#ffffff;border:1.5px solid #E5E8F4;border-radius:14px;padding:18px 20px;font-size:15px;line-height:1.65;color:#1E2438;white-space:pre-wrap;word-break:break-word;">${escapeHtml(description)}</div>
+                </div>
+
+                ${breakdownHtml}
+
+                <div style="background:linear-gradient(135deg,#F2F3FC,#FDF3EF);border:1.5px solid #D5D8F2;border-radius:16px;padding:22px 26px;margin-bottom:26px;display:flex;justify-content:space-between;align-items:center;">
+                    <div>
+                        <div style="font-size:12px;font-weight:800;text-transform:uppercase;letter-spacing:0.08em;color:#5B6380;">Total del Presupuesto</div>
+                        <div style="font-size:12px;color:#6C768F;margin-top:2px;">Monto total expresado en USD ($)</div>
+                    </div>
+                    <div style="font-family:Outfit,sans-serif;font-size:38px;font-weight:800;color:#4E54A6;line-height:1;">${escapeHtml(totalStr)}</div>
+                </div>
+
+                ${notes ? `
+                    <div style="margin-bottom:26px;background:#FFFDF7;border:1px solid #F3E5C0;border-left:4px solid #E0A82E;border-radius:10px;padding:16px 20px;">
+                        <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#946400;margin-bottom:6px;">Notas y Condiciones</div>
+                        <div style="font-size:13.5px;line-height:1.6;color:#42361B;white-space:pre-wrap;word-break:break-word;">${escapeHtml(notes)}</div>
+                    </div>
+                ` : ''}
+
+                <div style="border-top:1px solid #E8EAF6;padding-top:16px;text-align:center;font-size:11.5px;color:#7B849C;">
+                    Presupuesto generado con <strong style="color:#4E54A6;">${escapeHtml(businessName)}</strong> — Los precios pueden variar según disponibilidad de materiales.
+                </div>
+            </div>
+        `;
+
+        const slug = `Presupuesto-${sanitizeFileSlug(clientName)}-${sanitizeFileSlug(quoteNumber)}`;
+        await renderMarkupToExport(markup, slug, format);
+        showToast(`✅ Presupuesto descargado en ${format.toUpperCase()}`, 'success');
+    } catch (err) {
+        console.error(`Error exportando presupuesto (${format}):`, err);
+        showToast(`❌ Error al generar ${format.toUpperCase()}: ${err.message || 'Intenta de nuevo'}`, 'error');
+    } finally {
+        if (activeBtn) {
+            activeBtn.disabled = false;
+            activeBtn.innerHTML = origHtml;
+        }
+    }
+}
+
 function viewOrderInvoice(id) {
     const order = getOrders().find(o => o.id === id);
     if (!order) return;
+
+    currentQuoteContext = {
+        id: null,
+        mode: 'order',
+        number: order.id.slice(-4).toUpperCase(),
+        breakdown: null,
+        recipeSnapshot: null
+    };
 
     const toolbarTitle = document.querySelector('.invoice-toolbar-left h3');
     if (toolbarTitle) toolbarTitle.innerHTML = `<i class="ri-file-list-3-line"></i> Recibo de Pedido`;
@@ -2157,24 +2900,29 @@ function viewOrderInvoice(id) {
     }
     document.getElementById('inv-date').textContent = formattedDate;
 
-    const nameInput = document.getElementById('inv-client-name');
-    if (nameInput) nameInput.value = order.clientName || 'Sin cliente';
+    document.getElementById('inv-client-name').value = order.clientName || 'Sin cliente';
 
     let phoneVal = '';
     if (order.clientId) {
         const client = getClients().find(c => c.id === order.clientId);
         if (client) phoneVal = client.phone || '';
     }
-    const phoneInput = document.getElementById('inv-client-phone');
-    if (phoneInput) phoneInput.value = phoneVal;
-
-    const descInput = document.getElementById('inv-desc');
-    if (descInput) descInput.value = order.description || '';
-
+    document.getElementById('inv-client-phone').value = phoneVal;
+    const validInput = document.getElementById('inv-valid-until');
+    if (validInput) validInput.value = order.deliveryDate ? `Entrega: ${order.deliveryDate}` : '';
+    document.getElementById('inv-desc').value = order.description || '';
     document.getElementById('inv-total').textContent = formatCurrency(order.price);
+    document.getElementById('inv-notes-input').value = order.notes || '';
 
-    const notesInput = document.getElementById('inv-notes-input');
-    if (notesInput) notesInput.value = order.notes || '';
+    const breakdownToggle = document.getElementById('inv-include-breakdown');
+    if (breakdownToggle) {
+        breakdownToggle.checked = false;
+        breakdownToggle.closest('.inv-breakdown-toggle')?.classList.add('hidden');
+    }
+    renderInvoiceBreakdownPreview();
+
+    document.getElementById('btn-save-quote')?.classList.add('hidden');
+    document.getElementById('btn-save-new-quote')?.classList.add('hidden');
 
     document.getElementById('invoice-overlay').classList.remove('hidden');
 }
@@ -3243,34 +3991,574 @@ function initFormModal() {
 }
 
 /* ═══════════════════════════════════════════════════════════
+   MODULE 8: INGREDIENT LISTS BY PERSON
+   ═══════════════════════════════════════════════════════════ */
+let currentIngredientListFilter = 'all';
+
+function getIngredientLists() {
+    return localIngredientLists;
+}
+
+function persistIngredientListsLocal(nextList) {
+    localStorage.setItem(INGREDIENT_LISTS_KEY, JSON.stringify(nextList));
+    localIngredientLists = nextList;
+}
+
+function initIngredientLists() {
+    document.getElementById('btn-new-inglist')?.addEventListener('click', () => openIngredientListModal(null));
+    document.getElementById('btn-close-inglist-modal')?.addEventListener('click', closeIngredientListModal);
+    document.getElementById('btn-cancel-inglist')?.addEventListener('click', closeIngredientListModal);
+    document.getElementById('inglist-modal-overlay')?.addEventListener('click', (e) => {
+        if (e.target === e.currentTarget) closeIngredientListModal();
+    });
+
+    document.getElementById('btn-il-add-item')?.addEventListener('click', () => addIngredientListItemRow());
+    document.getElementById('btn-il-import-recipe')?.addEventListener('click', importRecipeToIngredientList);
+    document.getElementById('btn-il-import-calc')?.addEventListener('click', importCalculatorToIngredientList);
+    document.getElementById('btn-save-inglist')?.addEventListener('click', saveIngredientListFromModal);
+
+    document.getElementById('il-person-name')?.addEventListener('input', () => {
+        const personInput = document.getElementById('il-person-name');
+        const contactInput = document.getElementById('il-person-contact');
+        if (!personInput || !contactInput || contactInput.value.trim()) return;
+        const typed = personInput.value.trim().toLowerCase();
+        const match = getClients().find(c => (c.name || '').toLowerCase() === typed);
+        if (match && match.phone) contactInput.value = match.phone;
+    });
+
+    document.getElementById('inglists-search')?.addEventListener('input', debounce(refreshIngredientLists, 160));
+    document.querySelectorAll('#inglists-filters .filter-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('#inglists-filters .filter-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            currentIngredientListFilter = btn.dataset.ilFilter || 'all';
+            refreshIngredientLists();
+        });
+    });
+}
+
+function populateImportRecipeSelect() {
+    const sel = document.getElementById('il-import-recipe-select');
+    if (!sel) return;
+    const recipes = getSavedRecipes();
+    sel.innerHTML = `<option value="">— Elegir receta guardada —</option>` +
+        recipes.map(r => `<option value="${escapeHtml(r.id)}">${escapeHtml(r.name)}</option>`).join('');
+}
+
+function addIngredientListItemRow(item = {}) {
+    const container = document.getElementById('il-items-container');
+    if (!container) return;
+    const row = document.createElement('div');
+    row.className = 'il-edit-row';
+    const unitOptions = ['g', 'kg', 'ml', 'L', 'unid', 'tazas', 'cdas', 'paq', 'caja'];
+    const selectedUnit = item.unit || 'g';
+
+    row.innerHTML = `
+        <input type="text" class="il-row-name" placeholder="Ingrediente (ej. Harina de trigo)" value="${escapeHtml(item.name || '')}">
+        <input type="text" class="il-row-qty" inputmode="decimal" placeholder="Cant." value="${escapeHtml(item.qty || '')}">
+        <select class="il-row-unit">
+            ${unitOptions.map(u => `<option value="${u}" ${u === selectedUnit ? 'selected' : ''}>${u}</option>`).join('')}
+        </select>
+        <input type="text" class="il-row-note" placeholder="Nota / Marca (opc.)" value="${escapeHtml(item.note || '')}">
+        <button type="button" class="btn-del il-row-del" title="Quitar ingrediente"><i class="ri-close-line"></i></button>
+    `;
+    row.dataset.checked = item.checked ? 'true' : 'false';
+    row.querySelector('.il-row-del').addEventListener('click', () => row.remove());
+    container.appendChild(row);
+}
+
+function openIngredientListModal(listId = null) {
+    refreshClientsDatalist();
+    populateImportRecipeSelect();
+
+    const existing = listId ? getIngredientLists().find(l => l.id === listId) : null;
+    document.getElementById('il-edit-id').value = existing ? existing.id : '';
+    document.getElementById('inglist-modal-title').innerHTML = existing
+        ? '<i class="ri-edit-line"></i> Editar Lista de Ingredientes'
+        : '<i class="ri-file-list-2-line"></i> Nueva Lista de Ingredientes';
+    document.getElementById('il-person-name').value = existing?.personName || '';
+    document.getElementById('il-person-contact').value = existing?.personContact || '';
+    document.getElementById('il-title').value = existing?.title || '';
+    document.getElementById('il-date').value = existing?.targetDate || getTodayISO();
+    document.getElementById('il-notes').value = existing?.notes || '';
+
+    const container = document.getElementById('il-items-container');
+    container.innerHTML = '';
+    if (existing && Array.isArray(existing.items) && existing.items.length > 0) {
+        existing.items.forEach(item => addIngredientListItemRow(item));
+    } else {
+        addIngredientListItemRow();
+    }
+
+    document.getElementById('inglist-modal-overlay')?.classList.remove('hidden');
+}
+
+function closeIngredientListModal() {
+    document.getElementById('inglist-modal-overlay')?.classList.add('hidden');
+}
+
+function importItemsArrayIntoModal(items, sourceLabel) {
+    const container = document.getElementById('il-items-container');
+    if (!container) return;
+    // Remove single blank starter row if empty
+    const existingRows = Array.from(container.querySelectorAll('.il-edit-row'));
+    if (existingRows.length === 1 && !existingRows[0].querySelector('.il-row-name')?.value.trim()) {
+        existingRows[0].remove();
+    }
+    let added = 0;
+    items.forEach(it => {
+        if (!it.name || !it.name.trim()) return;
+        addIngredientListItemRow(it);
+        added++;
+    });
+    if (added > 0) {
+        showToast(`✅ ${added} ingrediente(s) importados desde ${sourceLabel}`, 'success');
+    } else {
+        showToast(`⚠️ No se encontraron ingredientes en ${sourceLabel}`, 'warning');
+    }
+}
+
+function importRecipeToIngredientList() {
+    const sel = document.getElementById('il-import-recipe-select');
+    const recipeId = sel?.value;
+    if (!recipeId) { showToast('⚠️ Selecciona una receta primero', 'warning'); return; }
+    const recipe = getSavedRecipes().find(r => r.id === recipeId);
+    if (!recipe) return;
+
+    const titleEl = document.getElementById('il-title');
+    if (titleEl && !titleEl.value.trim()) {
+        titleEl.value = `Ingredientes: ${recipe.name}`;
+    }
+
+    const items = [];
+    const secLabels = { ponque: 'Ponqué', relleno: 'Relleno', decoracion: 'Decoración' };
+    ['ponque', 'relleno', 'decoracion'].forEach(sec => {
+        if (recipe.toggles && recipe.toggles[sec] === false) return;
+        (recipe.sections?.[sec] || []).forEach(ing => {
+            if (!ing.name) return;
+            const isFixed = ing.type === 'fixed';
+            items.push({
+                name: ing.name,
+                qty: isFixed ? '1' : (ing.qty || ''),
+                unit: isFixed ? 'unid' : 'g',
+                note: secLabels[sec],
+                checked: false
+            });
+        });
+    });
+    importItemsArrayIntoModal(items, `"${recipe.name}"`);
+}
+
+function importCalculatorToIngredientList() {
+    const snap = captureCurrentCalculatorSnapshot();
+    const titleEl = document.getElementById('il-title');
+    if (titleEl && !titleEl.value.trim() && snap.name) {
+        titleEl.value = `Ingredientes: ${snap.name}`;
+    }
+    const items = [];
+    const secLabels = { ponque: 'Ponqué', relleno: 'Relleno', decoracion: 'Decoración' };
+    ['ponque', 'relleno', 'decoracion'].forEach(sec => {
+        if (snap.toggles && snap.toggles[sec] === false) return;
+        (snap.sections?.[sec] || []).forEach(ing => {
+            if (!ing.name) return;
+            const isFixed = ing.type === 'fixed';
+            items.push({
+                name: ing.name,
+                qty: isFixed ? '1' : (ing.qty || ''),
+                unit: isFixed ? 'unid' : 'g',
+                note: secLabels[sec],
+                checked: false
+            });
+        });
+    });
+    importItemsArrayIntoModal(items, 'la Calculadora');
+}
+
+function saveIngredientListFromModal() {
+    const personName = (document.getElementById('il-person-name')?.value || '').trim();
+    if (!personName) {
+        showToast('⚠️ Indica para qué persona es la lista', 'warning');
+        document.getElementById('il-person-name')?.focus();
+        return;
+    }
+
+    const items = [];
+    document.querySelectorAll('#il-items-container .il-edit-row').forEach(row => {
+        const name = (row.querySelector('.il-row-name')?.value || '').trim();
+        if (!name) return;
+        items.push({
+            id: generateId(),
+            name,
+            qty: (row.querySelector('.il-row-qty')?.value || '').trim(),
+            unit: row.querySelector('.il-row-unit')?.value || 'g',
+            note: (row.querySelector('.il-row-note')?.value || '').trim(),
+            checked: row.dataset.checked === 'true'
+        });
+    });
+
+    if (items.length === 0) {
+        showToast('⚠️ Agrega al menos un ingrediente a la lista', 'warning');
+        return;
+    }
+
+    const editId = document.getElementById('il-edit-id')?.value || '';
+    const listId = editId || generateId();
+    const existing = editId ? getIngredientLists().find(l => l.id === editId) : null;
+
+    const listObj = {
+        id: listId,
+        personName,
+        personContact: (document.getElementById('il-person-contact')?.value || '').trim(),
+        title: (document.getElementById('il-title')?.value || '').trim() || `Lista para ${personName}`,
+        targetDate: (document.getElementById('il-date')?.value || '').trim(),
+        notes: (document.getElementById('il-notes')?.value || '').trim(),
+        items,
+        createdAt: existing?.createdAt || new Date().toISOString(),
+        updatedAt: new Date().toISOString()
+    };
+
+    const saveLocalAndRefresh = () => {
+        const list = getLocalIngredientLists();
+        const idx = list.findIndex(l => l.id === listId);
+        if (idx >= 0) list[idx] = listObj;
+        else list.unshift(listObj);
+        persistIngredientListsLocal(list);
+        closeIngredientListModal();
+        refreshIngredientLists();
+    };
+
+    saveLocalAndRefresh();
+    showToast(`✅ Lista para ${personName} guardada`, 'success');
+
+    if (useFirebase && currentUser) {
+        if (!ensureFirebaseAuth()) return;
+        db.collection("ingredientLists").doc(listId).set(listObj)
+            .catch(err => {
+                console.error("Error guardando lista en Firestore:", err);
+                showToast(`⚠️ Lista guardada localmente (sin sincronización nube)`, 'warning');
+            });
+    }
+}
+
+function toggleIngredientListItem(listId, itemIndex, checked) {
+    const list = [...getIngredientLists()];
+    const idx = list.findIndex(l => l.id === listId);
+    if (idx < 0 || !list[idx].items?.[itemIndex]) return;
+    const updated = {
+        ...list[idx],
+        items: list[idx].items.map((it, i) => i === itemIndex ? { ...it, checked } : it),
+        updatedAt: new Date().toISOString()
+    };
+    list[idx] = updated;
+    persistIngredientListsLocal(list);
+    refreshIngredientLists();
+
+    if (useFirebase && currentUser && db) {
+        db.collection("ingredientLists").doc(listId).set(updated).catch(err => {
+            console.warn("No se pudo sincronizar estado del check en Firestore:", err);
+        });
+    }
+}
+
+function deleteIngredientList(id) {
+    if (!confirm('¿Eliminar esta lista de ingredientes?')) return;
+    const removeLocal = () => {
+        const next = getLocalIngredientLists().filter(l => l.id !== id);
+        persistIngredientListsLocal(next);
+        refreshIngredientLists();
+    };
+    if (useFirebase && currentUser) {
+        if (!ensureFirebaseAuth()) return;
+        db.collection("ingredientLists").doc(id).delete()
+            .then(() => {
+                removeLocal();
+                showToast('🗑️ Lista eliminada', 'success');
+            })
+            .catch(err => {
+                console.error("Error eliminando lista:", err);
+                removeLocal();
+                showToast('🗑️ Lista eliminada localmente', 'warning');
+            });
+    } else {
+        removeLocal();
+        showToast('🗑️ Lista eliminada', 'success');
+    }
+}
+
+function copyIngredientListWhatsApp(id) {
+    const list = getIngredientLists().find(l => l.id === id);
+    if (!list) return;
+    const lines = [
+        `🧁 *Canelo Sweet — Lista de Ingredientes*`,
+        `👤 *Para:* ${list.personName}${list.personContact ? ` (${list.personContact})` : ''}`,
+        `📌 *Lista:* ${list.title}`,
+        list.targetDate ? `📅 *Fecha:* ${list.targetDate}` : '',
+        '',
+        ...list.items.map(it => {
+            const mark = it.checked ? '✅' : '▫️';
+            const qtyPart = it.qty ? ` — ${it.qty} ${it.unit || ''}`.trimEnd() : '';
+            const notePart = it.note ? ` (${it.note})` : '';
+            return `${mark} ${it.name}${qtyPart}${notePart}`;
+        }),
+        list.notes ? `\n📝 *Notas:* ${list.notes}` : ''
+    ].filter(Boolean).join('\n');
+
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(lines)
+            .then(() => showToast('📋 Lista copiada — ¡lista para pegar en WhatsApp!', 'success'))
+            .catch(() => fallbackCopyText(lines));
+    } else {
+        fallbackCopyText(lines);
+    }
+}
+
+function fallbackCopyText(text) {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+        document.execCommand('copy');
+        showToast('📋 Lista copiada — ¡lista para pegar en WhatsApp!', 'success');
+    } catch {
+        showToast('⚠️ No se pudo copiar automáticamente', 'warning');
+    }
+    document.body.removeChild(ta);
+}
+
+async function exportIngredientListDocument(id, format = 'pdf') {
+    const list = getIngredientLists().find(l => l.id === id);
+    if (!list) return;
+
+    const businessName = (localStorage.getItem('sweetcalc_business_name') || 'Canelo Sweet').trim();
+    const doneCount = list.items.filter(i => i.checked).length;
+
+    const markup = `
+        <div style="width:800px;background:#ffffff;color:#1E2438;padding:44px 48px;box-sizing:border-box;font-family:Inter,-apple-system,sans-serif;">
+            <div style="height:6px;border-radius:6px;background:linear-gradient(90deg,#696FC7,#2A9D8F,#F2AEBB);margin-bottom:28px;"></div>
+
+            <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:20px;padding-bottom:22px;border-bottom:2px solid #E8EAF6;margin-bottom:24px;">
+                <div style="display:flex;align-items:center;gap:14px;">
+                    <img src="/logo-main.png" alt="Logo" style="width:56px;height:56px;border-radius:14px;object-fit:cover;border:2px solid #E8EAF6;">
+                    <div>
+                        <div style="font-family:Outfit,sans-serif;font-size:26px;font-weight:800;color:#4E54A6;line-height:1.1;">${escapeHtml(businessName)}</div>
+                        <div style="font-size:13px;font-weight:600;color:#6C768F;margin-top:3px;">Lista de Ingredientes Personalizada</div>
+                    </div>
+                </div>
+                <div style="text-align:right;">
+                    <div style="display:inline-block;background:#E6F5F3;border:1px solid #BCE5DF;color:#187C6D;font-weight:800;font-size:13px;padding:5px 14px;border-radius:999px;margin-bottom:6px;">
+                        ${list.items.length} ingredientes (${doneCount} listos)
+                    </div>
+                    ${list.targetDate ? `<div style="font-size:13px;color:#5B6380;"><strong>Fecha:</strong> ${escapeHtml(list.targetDate)}</div>` : ''}
+                </div>
+            </div>
+
+            <div style="background:#F8F9FD;border:1px solid #E5E8F4;border-radius:14px;padding:18px 22px;margin-bottom:24px;display:flex;justify-content:space-between;gap:20px;">
+                <div>
+                    <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#6C768F;margin-bottom:4px;">Lista para</div>
+                    <div style="font-family:Outfit,sans-serif;font-size:20px;font-weight:800;color:#1E2438;">${escapeHtml(list.personName)}</div>
+                    <div style="font-size:14px;font-weight:600;color:#4E54A6;margin-top:2px;">${escapeHtml(list.title)}</div>
+                </div>
+                ${list.personContact ? `
+                    <div style="text-align:right;">
+                        <div style="font-size:11px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#6C768F;margin-bottom:4px;">Contacto / Rol</div>
+                        <div style="font-size:15px;font-weight:600;color:#2B2D42;">${escapeHtml(list.personContact)}</div>
+                    </div>
+                ` : ''}
+            </div>
+
+            <div style="border:1.5px solid #E5E8F4;border-radius:14px;overflow:hidden;margin-bottom:24px;">
+                <div style="display:grid;grid-template-columns:34px 1.8fr 0.9fr 1.2fr;gap:12px;background:#F5F6FC;padding:12px 18px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#5B6380;border-bottom:1.5px solid #E5E8F4;">
+                    <span>✓</span>
+                    <span>Ingrediente</span>
+                    <span style="text-align:right;">Cantidad</span>
+                    <span>Nota / Detalle</span>
+                </div>
+                ${list.items.map((it, idx) => `
+                    <div style="display:grid;grid-template-columns:34px 1.8fr 0.9fr 1.2fr;gap:12px;align-items:center;padding:12px 18px;${idx < list.items.length - 1 ? 'border-bottom:1px solid #EEF0F8;' : ''}background:${idx % 2 === 0 ? '#ffffff' : '#FCFDFE'};font-size:14px;">
+                        <span style="width:18px;height:18px;border-radius:5px;border:2px solid ${it.checked ? '#218E81' : '#B8C0D9'};background:${it.checked ? '#218E81' : '#ffffff'};color:#ffffff;display:inline-flex;align-items:center;justify-content:center;font-size:12px;font-weight:800;">${it.checked ? '✓' : ''}</span>
+                        <span style="font-weight:600;color:${it.checked ? '#8D99AE' : '#1E2438'};${it.checked ? 'text-decoration:line-through;' : ''}">${escapeHtml(it.name)}</span>
+                        <span style="text-align:right;font-weight:700;color:#4E54A6;">${escapeHtml(it.qty ? `${it.qty} ${it.unit || ''}`.trim() : '—')}</span>
+                        <span style="font-size:13px;color:#6C768F;">${escapeHtml(it.note || '—')}</span>
+                    </div>
+                `).join('')}
+            </div>
+
+            ${list.notes ? `
+                <div style="margin-bottom:24px;background:#FFFDF7;border:1px solid #F3E5C0;border-left:4px solid #E0A82E;border-radius:10px;padding:14px 18px;">
+                    <div style="font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:0.06em;color:#946400;margin-bottom:4px;">Indicaciones</div>
+                    <div style="font-size:13.5px;line-height:1.55;color:#42361B;white-space:pre-wrap;word-break:break-word;">${escapeHtml(list.notes)}</div>
+                </div>
+            ` : ''}
+
+            <div style="border-top:1px solid #E8EAF6;padding-top:14px;text-align:center;font-size:11.5px;color:#7B849C;">
+                Lista generada con <strong style="color:#4E54A6;">${escapeHtml(businessName)}</strong>
+            </div>
+        </div>
+    `;
+
+    try {
+        showToast(`⏳ Generando ${format.toUpperCase()}...`, 'info');
+        const slug = `Ingredientes-${sanitizeFileSlug(list.personName)}`;
+        await renderMarkupToExport(markup, slug, format);
+        showToast(`✅ Lista descargada en ${format.toUpperCase()}`, 'success');
+    } catch (err) {
+        console.error('Error exportando lista:', err);
+        showToast(`❌ Error al generar ${format.toUpperCase()}`, 'error');
+    }
+}
+
+function refreshIngredientLists() {
+    const grid = document.getElementById('ingredient-lists-grid');
+    const emptyState = document.getElementById('inglists-empty');
+    if (!grid) return;
+
+    const allLists = [...getIngredientLists()].sort((a, b) => new Date(b.updatedAt || b.createdAt || 0) - new Date(a.updatedAt || a.createdAt || 0));
+    const totalItems = allLists.reduce((acc, l) => acc + (l.items?.length || 0), 0);
+    const pendingLists = allLists.filter(l => (l.items || []).some(i => !i.checked)).length;
+
+    const totalEl = document.getElementById('inglists-total-count');
+    const pendingEl = document.getElementById('inglists-pending-count');
+    const itemsEl = document.getElementById('inglists-items-count');
+    if (totalEl) totalEl.textContent = String(allLists.length);
+    if (pendingEl) pendingEl.textContent = String(pendingLists);
+    if (itemsEl) itemsEl.textContent = String(totalItems);
+
+    const searchTerm = (document.getElementById('inglists-search')?.value || '').trim().toLowerCase();
+    const filtered = allLists.filter(l => {
+        const items = l.items || [];
+        const allChecked = items.length > 0 && items.every(i => i.checked);
+        if (currentIngredientListFilter === 'pending' && allChecked) return false;
+        if (currentIngredientListFilter === 'completed' && !allChecked) return false;
+        if (!searchTerm) return true;
+        return (l.personName || '').toLowerCase().includes(searchTerm) ||
+            (l.title || '').toLowerCase().includes(searchTerm) ||
+            items.some(i => (i.name || '').toLowerCase().includes(searchTerm));
+    });
+
+    if (filtered.length === 0) {
+        grid.innerHTML = '';
+        if (emptyState) emptyState.classList.remove('hidden');
+        return;
+    }
+
+    if (emptyState) emptyState.classList.add('hidden');
+    grid.innerHTML = filtered.map(l => {
+        const items = l.items || [];
+        const doneCount = items.filter(i => i.checked).length;
+        const pct = items.length > 0 ? Math.round((doneCount / items.length) * 100) : 0;
+        const initial = (l.personName || 'P').trim().charAt(0).toUpperCase();
+        const isDone = items.length > 0 && doneCount === items.length;
+
+        return `
+            <article class="inglist-card">
+                <div class="inglist-card-head">
+                    <div class="inglist-person-row">
+                        <div class="inglist-avatar">${escapeHtml(initial)}</div>
+                        <div class="inglist-title-wrap">
+                            <div class="inglist-person-name">${escapeHtml(l.personName)}</div>
+                            <div class="inglist-subtitle">${escapeHtml(l.title || 'Lista de Ingredientes')}</div>
+                        </div>
+                    </div>
+                    <span class="status-badge ${isDone ? 'status-ready' : 'status-pending'}">${isDone ? 'Completa' : 'Pendiente'}</span>
+                </div>
+
+                <div class="inglist-meta">
+                    ${l.personContact ? `<span><i class="ri-phone-line"></i> ${escapeHtml(l.personContact)}</span>` : ''}
+                    ${l.targetDate ? `<span><i class="ri-calendar-line"></i> ${escapeHtml(l.targetDate)}</span>` : ''}
+                </div>
+
+                <div class="inglist-progress-wrap">
+                    <div class="inglist-progress-text">
+                        <span>Progreso de ingredientes</span>
+                        <span>${doneCount}/${items.length} (${pct}%)</span>
+                    </div>
+                    <div class="inglist-progress-track">
+                        <div class="inglist-progress-fill" style="width:${pct}%"></div>
+                    </div>
+                </div>
+
+                <div class="inglist-items-preview">
+                    ${items.map((it, idx) => `
+                        <label class="inglist-check-item ${it.checked ? 'checked' : ''}">
+                            <input type="checkbox" data-il-check="${escapeHtml(l.id)}" data-il-idx="${idx}" ${it.checked ? 'checked' : ''}>
+                            <div class="il-item-main">
+                                <span class="il-item-label">${escapeHtml(it.name)}${it.note ? ` <small style="color:var(--text-muted);font-weight:500;">(${escapeHtml(it.note)})</small>` : ''}</span>
+                                ${it.qty ? `<span class="il-item-qty">${escapeHtml(it.qty)} ${escapeHtml(it.unit || '')}</span>` : ''}
+                            </div>
+                        </label>
+                    `).join('')}
+                </div>
+
+                ${l.notes ? `<div class="inglist-notes-pill"><i class="ri-sticky-note-line"></i> ${escapeHtml(l.notes)}</div>` : ''}
+
+                <div class="inglist-card-actions">
+                    <button type="button" class="btn btn-primary" data-il-copy="${escapeHtml(l.id)}" title="Copiar para WhatsApp"><i class="ri-whatsapp-line"></i> Copiar</button>
+                    <button type="button" class="btn btn-secondary" data-il-export="${escapeHtml(l.id)}" data-il-fmt="pdf" title="Descargar PDF"><i class="ri-file-pdf-2-line"></i> PDF</button>
+                    <button type="button" class="btn btn-secondary" data-il-export="${escapeHtml(l.id)}" data-il-fmt="png" title="Descargar PNG"><i class="ri-image-line"></i> PNG</button>
+                    <button type="button" class="btn btn-secondary" data-il-export="${escapeHtml(l.id)}" data-il-fmt="jpg" title="Descargar JPG"><i class="ri-image-2-line"></i> JPG</button>
+                    <button type="button" class="btn btn-ghost" data-il-edit="${escapeHtml(l.id)}" title="Editar lista"><i class="ri-edit-line"></i></button>
+                    <button type="button" class="btn-card-del" data-il-del="${escapeHtml(l.id)}" title="Eliminar lista"><i class="ri-delete-bin-6-line"></i></button>
+                </div>
+            </article>
+        `;
+    }).join('');
+
+    grid.querySelectorAll('[data-il-check]').forEach(cb => {
+        cb.addEventListener('change', () => {
+            toggleIngredientListItem(cb.dataset.ilCheck, parseInt(cb.dataset.ilIdx, 10), cb.checked);
+        });
+    });
+    grid.querySelectorAll('[data-il-copy]').forEach(btn => {
+        btn.addEventListener('click', () => copyIngredientListWhatsApp(btn.dataset.ilCopy));
+    });
+    grid.querySelectorAll('[data-il-export]').forEach(btn => {
+        btn.addEventListener('click', () => exportIngredientListDocument(btn.dataset.ilExport, btn.dataset.ilFmt));
+    });
+    grid.querySelectorAll('[data-il-edit]').forEach(btn => {
+        btn.addEventListener('click', () => openIngredientListModal(btn.dataset.ilEdit));
+    });
+    grid.querySelectorAll('[data-il-del]').forEach(btn => {
+        btn.addEventListener('click', () => deleteIngredientList(btn.dataset.ilDel));
+    });
+}
+
+/* ═══════════════════════════════════════════════════════════
    INITIALIZATION
    ═══════════════════════════════════════════════════════════ */
 document.addEventListener('DOMContentLoaded', () => {
-    // Hide splash screen after 1.5 seconds
-    setTimeout(() => {
-        const splash = document.getElementById('splash-screen');
-        if (splash) splash.classList.add('hidden');
-    }, 1500);
+    // Fast splash fade-out right after boot so the app feels instant
+    requestAnimationFrame(() => {
+        setTimeout(() => {
+            const splash = document.getElementById('splash-screen');
+            if (splash) splash.classList.add('hidden');
+        }, 180);
+    });
 
+    loadLocalData();
     initFirebase();
     initAuth();
     initSettings();
     initActivityTracker();
-    initNavigation();
     initTheme();
     initCalculator();
     initInventory();
     initRecipesCatalog();
+    initIngredientLists();
     initClients();
     initOrders();
     initFinances();
     initFormModal();
+    initNavigation();
 
     // Global escape key handler
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
             closeModal();
             closeInvoice();
+            closeSavedQuotesModal();
+            closeIngredientListModal();
             closeFormModal();
             const mobMenu = document.getElementById('mob-more-menu');
             if (mobMenu) mobMenu.classList.add('hidden');
